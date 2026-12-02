@@ -1,0 +1,67 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.6cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    card/.style={block, fill=white},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- 作者 ----
+  \node[card]  (src)   at (0,0)    {\texttt{src/mypkg/}\\{\footnotesize \texttt{py.typed}（空）＋型注釈付き \texttt{.py}}};
+  \node[block] (wheel) at (0,-2.6) {wheel\\{\footnotesize \texttt{mypkg/py.typed} を同梱}};
+  \draw[wire] (src) -- node[sig, right] {\texttt{uv build}} (wheel);
+
+  % ---- 利用者の環境 ----
+  \node[card]  (app)  at (5.4,0)    {\texttt{app.py}\\{\footnotesize \texttt{import mypkg}}};
+  \node[block] (site) at (5.4,-2.6) {\texttt{site-packages/mypkg/}\\{\footnotesize \texttt{py.typed} と \texttt{.py} が並ぶ}};
+  \draw[wire] (wheel) -- node[sig, above] {\texttt{uv add}} (site);
+
+  % ---- 型チェッカー ----
+  \node[block]  (d1) at (11.2,0)    {\textcolor{azureblue}{\bfseries ①} \texttt{mypkg-stubs/} を探す};
+  \node[block]  (d2) at (11.2,-2.6) {\textcolor{azureblue}{\bfseries ②} \texttt{mypkg/py.typed} を探す};
+  \node[accent] (d3) at (11.2,-5.2) {\textcolor{azureblue}{\bfseries ③} \texttt{mypkg} の \texttt{.py}／\texttt{.pyi} の\\型注釈を型情報として使う};
+  \draw[wire] (app) -- node[sig, above] {import を解決} (d1);
+  \draw[wire] (d1) -- node[sig, right] {無し} (d2);
+  \draw[wire, dashed] (site) -- node[sig, above] {読みに行く} (d2);
+  \draw[wire] (d2) -- node[sig, right] {あり} (d3);
+  \node[note, right=3mm of d1, anchor=west] {あれば stub を優先};
+
+  % ---- 結果 ----
+  \node[accent] (ok) at (16.4,-5.2) {補完・型チェックが効く};
+  \node[ng]     (no) at (16.4,-2.6) {型情報なし\\{\footnotesize \texttt{Stub file not found}}};
+  \draw[wire] (d3) -- (ok);
+  \draw[wire, draw=crimsonred] (d2) -- node[sig, above] {無し} (no);
+  \node[note, below=2mm of no] {PyYAML はこちら};
+
+  \node[note, below=4mm of wheel] {作者がするのは\\\texttt{py.typed} を置くことだけ};
+
+  % ---- ゾーン ----
+  \coordinate (ztop) at ($(src.north)+(0,0.1)$);
+  \coordinate (zbot) at ($(d3.south)+(0,-0.1)$);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(src)(wheel)(src |- ztop)(src |- zbot)] (za) {};
+    \node[zone, fit=(app)(site)(app |- ztop)(app |- zbot)] (zb) {};
+    \node[zone, fit=(d1)(d2)(d3)(d1 |- ztop)(d1 |- zbot)] (zc) {};
+  \end{scope}
+  \node[zlabel] at (za.north) {作者（ビルド）};
+  \node[zlabel] at (zb.north) {利用者の環境};
+  \node[zlabel] at (zc.north) {型チェッカー};
+\end{tikzpicture}

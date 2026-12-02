@@ -1,0 +1,385 @@
+---
+title: "Python 3.14 と yaml stub 警告"
+author: "Ryo Nakagami"
+date: "2026-12-01"
+date-modified: "2026-12-01"
+categories: [python]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- VS Code（Pylance/Pyright）の「`Stub file not found for yaml`」は，PyYAML 本体は見つかっているが**型情報が無い**ことを知らせる警告
+- PyYAML は型注釈も `py.typed` も同梱していないため，PEP 561 で決められた型情報の置き場（`yaml-stubs/` か `yaml/py.typed`）がどちらも空になっている
+- `uv add --dev types-pyyaml` で typeshed のスタブを入れ，Language Server を再起動すれば消える
+
+:::
+
+## 何が起こったのか
+
+::: {.custom_problem .blog-custom-border}
+
+{{< reveal_vspace 0.5em >}}
+
+[Problem]{.mini-section}
+
+VS Code（Pylance / Pyright）が `import yaml` の行に次の警告を出していた
+
+```default
+Stub file not found for "yaml"
+```
+
+:::
+
+この警告から読み取れることは次の4点
+
+- `yaml` モジュール本体（PyYAML）は**ちゃんと解決できている**．
+  - 解決できていなければ `Import "yaml" could not be resolved` という別の警告になる
+- 足りないのは**型情報**
+- スクリプトの**実行には影響しない**．あくまで警告は静的解析の結果
+- 原因は PyYAML 側にあり，インタプリタ側ではない
+
+## 問題発生機序
+
+`import yaml` は，**実行時**と**静的解析時**とで別々の方法で解決されます．
+
+![import yaml の解決経路：実行時と静的解析の違い](./figures/stub-resolution.png)
+
+[実行時（上段）]{.mini-section}
+
+- Python インタプリタは `sys.path` を順に探し，`site-packages/yaml/__init__.py` が見つかればそれを読み込む
+- 必要なのは動くコードだけで，型ヒントは無くてもよい
+
+[静的解析時（下段）]{.mini-section}
+
+Pylance / Pyright は「その関数がどんな型を受け取り，何を返すか」を知る必要があります．PEP 561 では，型情報の在り処として次の2通りが決められています．
+
+| 方式 | 置き場所 | 意味 |
+|---|---|---|
+| スタブパッケージ | `site-packages/yaml-stubs/*.pyi` | 型だけを書いた別パッケージ |
+| インライン型 | `site-packages/yaml/py.typed` | 「このパッケージのコードには型ヒントが付いている」という目印ファイル |
+
+一方，**PyYAML はこのどちらも備えていません**．PyYAML は型ヒントが広まる前からある古いライブラリで，本体（C 拡張の `_yaml` を含む）に型注釈も `py.typed` も入っていないのが背景です．そこで，PyYAML を使うコードでも型チェックや補完を効かせることを目的に，コミュニティの typeshed プロジェクトが PyYAML 用の型情報を作り，`types-PyYAML` という別パッケージとして配布しています．
+
+
+## 解決策
+
+typeshed のスタブパッケージを開発用依存として追加します．
+
+```zsh
+uv add --dev types-pyyaml
+```
+
+追加後，VS Code のコマンドパレットから次のいずれかを実行して Language Server に読み直させます．
+
+- `Python: Restart Language Server`
+- `Developer: Reload Window`
+
+::: {.callout-tip}
+## スタブを入れずに警告だけ消したい場合
+
+型情報は要らず警告だけ抑えたい場合は，`reportMissingTypeStubs` を無効にします．
+
+```toml
+# pyproject.toml
+[tool.pyright]
+reportMissingTypeStubs = false
+```
+
+ただし型補完・型チェックは弱いままなので，スタブがあるライブラリならスタブを入れる方を優先します．
+
+:::
+
+## 自分でパッケージ開発をするときは？
+
+
+::: {.callout-note}
+## Distributing Type Information
+
+型情報の配り方は，Python の typing 仕様の [Distributing type information](https://typing.python.org/en/latest/spec/distributing.html)（PEP 561 の内容を引き継いだもの）で決められています．
+
+
+:::
+
+### 型情報の配り方は3通り
+
+| 方式 | 置き方 | 使いどころ |
+|---|---|---|
+| インライン型 | `.py` に型注釈を書き，パッケージ直下に `py.typed` を置く | 自分でコードを書いているパッケージ．まず検討する方法 |
+| `.pyi` を同梱 | 対応する `.py` の隣に `.pyi` を置き，`py.typed` も置く | C 拡張モジュールなど，`.py` 側に型注釈を書けないもの |
+| stub 専用パッケージ | `foopkg-stubs/` という別パッケージに `.pyi` だけを入れて配布する | 本体のコードに手を入れられない場合 |
+
+自分のパッケージであれば，インライン型が基本です．例えば次のような構成になります．
+
+```default
+src/mypkg/
+├── __init__.py
+├── py.typed          # 空ファイルでよい
+├── core.py           # 型注釈を書いたコード
+├── _speedups.so      # C 拡張
+└── _speedups.pyi     # C 拡張の型だけを書いた stub
+```
+
+### `py.typed` のルール
+
+`py.typed` は「このパッケージは型チェックに対応している」という宣言なので，置く場所と範囲が決まっています．
+
+- トップレベルのパッケージに置けば，そのサブパッケージもすべて型チェック対象になる．サブパッケージ側も型注釈を整えておく必要がある
+- 名前空間パッケージ（PEP 420，`__init__.py` が無いパッケージ）では，トップではなく各サブパッケージに置く
+- `mymod.py` 1ファイルだけの配布（単一モジュール）は対象外．型情報を配りたいならパッケージ（ディレクトリ）にする
+
+### `py.typed` の書き方
+
+::: {.callout-note}
+## Rule
+
+- `py.typed` 自体はほぼ中身を持たない目印ファイルで，作るのは1コマンドで済む．
+- 置いた時点で「このパッケージの型注釈をそのまま信じてよい」と宣言することになるので，ファイルの中身よりもパッケージ側の型注釈を整えるのが重要
+
+:::
+
+空のファイルを1つ置くだけで型情報が届くのは，型チェッカーが `import` を解決するときに `py.typed` の有無を確かめているからです．
+
+![py.typed を置いてから型情報が使われるまでの流れ](./figures/py-typed-flow.png)
+
+- 作者は `py.typed` を置いてビルドし，wheel に同梱する
+- 利用者がインストールすると，`site-packages/mypkg/` に `py.typed` と `.py` が並ぶ
+- 型チェッカーは `import mypkg` を見ると，まず ① `mypkg-stubs/` を探し，無ければ ② `mypkg/py.typed` の有無を確かめる
+- `py.typed` があれば，③ そのパッケージの `.py`／`.pyi` に書かれた型注釈をそのまま型情報として使う
+- `py.typed` も stub も無ければ型情報が無いものとして扱われ，Pylance では `Stub file not found` の警告になる．PyYAML はこちら
+
+[ファイルを作る]{.mini-section}
+
+```zsh
+touch src/mypkg/py.typed
+```
+
+中身はパッケージの種類によって次のように決まっています．
+
+| パッケージの種類 | `py.typed` の中身 |
+|---|---|
+| インライン型・`.pyi` 同梱 | 空ファイル |
+| stub 専用パッケージ（全モジュールの stub を揃えた） | 不要．`-stubs` という名前自体が目印になる |
+| stub 専用パッケージ（一部のモジュールだけ stub を用意した） | `partial` の1行．stub の無いモジュールは本体パッケージから型情報を探してもらえる |
+
+[公開 API には型注釈を書き切る]{.mini-section}
+
+`py.typed` を置くと，型チェッカーは利用者のコードを検査するときにこのパッケージの型注釈を使います．注釈が抜けている引数や戻り値は型が分からず，利用者側で補完や型チェックが効かなくなります．
+
+- 公開する関数・メソッドの引数と戻り値すべてに注釈を書く．戻り値が無い場合も `-> None` と書く
+- 公開するモジュール変数・クラス変数にも注釈を書く
+- `_` で始まる非公開の名前は，利用者から見えないので省略してもよい
+
+型注釈と一緒に docstring も書いておくと，利用者が Pylance で関数にカーソルを合わせたときのホバー表示に，型と並んで説明文が出ます．
+
+```python
+# src/mypkg/core.py
+from typing import Any
+
+
+def load(text: str) -> dict[str, Any]:
+    """YAML 文字列を読み込んで辞書を返す．"""
+    ...
+
+
+def dump(data: dict[str, Any], *, indent: int = 2) -> str:
+    """辞書を YAML 文字列に変換する．"""
+    ...
+```
+
+C 拡張モジュールは `.py` のソースを持たないので，隣に置く `.pyi` に型注釈と docstring を書きます．`.pyi` では関数の本体を `...` だけにします．
+
+```python
+# src/mypkg/_speedups.pyi
+def fast_parse(data: bytes) -> list[str]:
+    """C 実装の高速パーサでトークン列に分解する．"""
+    ...
+```
+
+![ホバー表示の型と docstring がどのファイルから来るか](./figures/hover-docstring.png)
+
+- `.py` の docstring は，型チェッカーがソースを読んでそのまま表示する．`py.typed` の有無とは関係ない
+- `.pyi` に docstring を書けば，それが表示される
+- C 拡張（`.so`）は機械語なので，型チェッカーは型も docstring も取り出せない．`.pyi` に書かなければホバーには何も出ない
+
+[型注釈の抜けを検査する]{.mini-section}
+
+Pyright の `--verifytypes` を使うと，公開 API のうち型が確定していない名前を一覧にし，型の完全性スコアを出してくれます．
+検査対象のパッケージは，インストール済み（`uv sync` 済み）である必要があります．
+
+```zsh
+uv add --dev pyright
+uv run pyright --verifytypes mypkg --ignoreexternal
+```
+
+- `--ignoreexternal` は，依存先パッケージ由来の型の不備を対象外にするオプション
+- 出力末尾の `Type completeness score` が 100% になるまで注釈を足していく
+
+### wheel に `py.typed` が入っているか確認する
+
+`py.typed` はソースツリーにあっても，ビルドした wheel に入っていなければ利用者には届きません．
+hatchling や uv_build はパッケージディレクトリ内のファイルを基本的にそのまま含めますが，setuptools では `package-data` の指定が必要になることがあります．
+
+```toml
+# pyproject.toml（setuptools の場合）
+[tool.setuptools.package-data]
+mypkg = ["py.typed", "*.pyi"]
+```
+
+どのビルドバックエンドでも，最後は wheel の中身を見て確認するのが確実です．
+
+```zsh
+uv build
+unzip -l dist/mypkg-*.whl | grep -E 'py\.typed|\.pyi'
+```
+
+### 公開 API として見せる名前を決める
+
+`py.typed` を付けたパッケージでは，型チェッカーが「どの名前が公開 API か」を次のルールで判断します．
+
+- `_` で始まる名前（`__init__` などの dunder は除く）は非公開
+- `import` で取り込んだ名前は，既定では非公開（再エクスポートされない）
+- `import X as X` や `from Y import X as X` のように同じ名前で別名を付けると再エクスポート扱いになる
+- `from Y import *` は，`Y.__all__` があればそこに書かれた名前，無ければ `Y` の公開名を再エクスポートする
+- `__all__` に書いた名前は，上のルールより優先して公開扱いになる
+
+このルールを知らずに `__init__.py` でただ `import` するだけにすると，利用者側の Pylance で `"load" is not exported from module "mypkg"`（`reportPrivateImportUsage`）という警告が出ます．
+公開したい名前は，`as` で同じ名前を付けるか `__all__` に並べて明示します．
+
+```python
+# src/mypkg/__init__.py
+from mypkg.core import dump, load
+
+__all__ = ["dump", "load"]
+```
+
+## Appendix: インタプリタとは？
+
+::: {#def- .custom_problem .blog-custom-border}
+### インタプリタ
+
+- インタプリタとは，**ソースコードを実行のたびに読み込み，解釈しながら実行するプログラム**
+- コンパイラと異なり，実行前にマシン語への変換を行わない
+
+:::
+
+![コンパイラ型とインタプリタ型の実行の流れ](./figures/interpreter.png)
+
+[コンパイラ型（上段）]{.mini-section}
+
+- C 言語では，`gcc` などのコンパイラが `hello.c` を一度だけマシン語の実行ファイルに翻訳
+- できあがった実行ファイルは CPU が直接実行できるので，実行時にソースコードもコンパイラも必要ない
+
+[インタプリタ型（下段）]{.mini-section}
+
+Python では，`python script.py` と打つたびに `python` インタプリタ（標準実装の CPython）が起動し，次の2段階で処理します．
+
+1. **バイトコードへの変換**: ソースコードを構文解析し，CPython 用の中間命令（バイトコード）に変換する．`import` したモジュールのバイトコードは `__pycache__/*.pyc` に保存され，ソースが変わっていなければ次回以降は再利用される
+2. **仮想マシンでの実行**: インタプリタ内部の仮想マシンがバイトコードを1命令ずつ取り出して実行する
+
+CPU が直接実行しているのは `python` という実行ファイル（それ自体は C で書かれ，マシン語にコンパイルされたもの）で，ユーザーのスクリプトはその上で解釈されて動きます．
+
+::: {.callout-note}
+## 「インタプリタ型の言語」という言い方について
+
+コンパイラ型かインタプリタ型かは，言語そのものではなく**実装**の性質です．
+上のとおり CPython も内部でバイトコードへのコンパイルを行いますし，PyPy のように実行中にマシン語へ変換する（JIT コンパイル）Python 実装もあります．
+
+:::
+
+### インタプリタ型の限界
+
+インタプリタ型の実装は手軽に書いてすぐ実行できる反面，次の3つの弱点を抱えています．
+
+[① ソースコードを改変されやすい]{.mini-section}
+
+- インタプリタ型では，実行のたびにソースコードを読み込むため，プログラムを**ソースコードのまま配布**するのが基本
+- 配布先でソースを誰でも読める．処理ロジックやアルゴリズムを隠せない
+- `site-packages/` 以下の `.py` を書き換えるだけで，ライブラリの挙動を変えられる
+- `.pyc`（バイトコード）だけを配布しても，逆コンパイルでソースに近い形へ戻せる
+- 難読化ツールはあるものの，マシン語に翻訳済みのコンパイラ型の実行ファイルほど解析は難しくならない
+
+[② パフォーマンスが悪い]{.mini-section}
+
+- コンパイラ型は実行前にマシン語へ翻訳し終えているのに対し，インタプリタ型は**実行中に「解釈」という仕事を毎回挟む**ため，同じ処理でも遅くなりがち
+- 仮想マシンがバイトコードを1命令ずつ取り出し，どの処理をするかを判定してから実行する
+- 動的型付けのため，`a + b` のような演算でも毎回「`a` と `b` の型は何か」を実行時に確かめる
+- 実行前にプログラム全体を見渡した最適化（ループの展開，不要な処理の削除など）をかけにくい
+- 特に，大量の要素を回す Python の `for` ループは，C で書いた同じ処理より桁違いに遅くなることがある
+
+[③ 高度な処理が苦手]{.mini-section}
+
+- ユーザーのスクリプトはインタプリタという「仮想的なコンピュータ」の上で動くため，**ハードウェアやメモリを直接扱う処理**は苦手
+- メモリのアドレスを指定した読み書きや，メモリの確保・解放のタイミングを自分で制御できない
+- OS のカーネルやデバイスドライバのように，インタプリタより下の層で動くプログラムは書けない
+- 実行環境にインタプリタ本体が必要なため，メモリの小さい組み込み機器には載せにくい
+- ガベージコレクションによる一時停止があり，処理時間の上限を厳密に守るリアルタイム処理には向かない
+
+::: {.callout-note}
+## C 拡張モジュールで限界を補う
+
+Python では，②の実行速度の遅さや③のハードウェア・メモリを直接扱えない問題を解決するために，速度やハードウェア制御が必要な部分を C などで書いた**C 拡張モジュール**に任せる構成がよく取られます．NumPy の数値計算や，PyYAML の高速パーサ `_yaml` がその例です．
+C 拡張はマシン語にコンパイル済みで `.py` のソースを持たないため，型チェッカーに型を伝えるには本文で見たように `.pyi` の stub が必要になります．
+
+:::
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: 型スタブ (`.pyi` ファイル)
+    description: |
+      関数・クラスのシグネチャと型だけを書いたファイル．実装は持たず，型チェッカーだけが読む．Python インタプリタは実行時に読み込まない．
+
+  - def: py.typed
+    description: |
+      パッケージ直下に置く空の目印ファイル．「このパッケージのコードには型ヒントが付いているので，そのまま型情報として使ってよい」ことを型チェッカーに伝える．
+
+  - def: PEP 561
+    description: |
+      型情報の配布方法を定めた仕様．インライン型（`py.typed`）とスタブパッケージ（`<パッケージ名>-stubs`）の2通りを定め，スタブパッケージは本体より優先して使われる．
+
+  - def: typeshed
+    description: |
+      標準ライブラリとサードパーティライブラリの型スタブをまとめたコミュニティプロジェクト．サードパーティ分は `types-PyYAML` のような `types-*` パッケージとして PyPI に配布されている．
+
+  - def: Pyright
+    description: |
+      Microsoft 製の Python 静的型チェッカー．オープンソースで，CLI（`pyright` コマンド）としても使え，CI での型チェックにも利用できる．`reportMissingTypeStubs` などのルールと `typeCheckingMode` で検査の厳しさを設定する．
+
+  - def: Pylance
+    description: |
+      Microsoft 製の VS Code 向け Python 拡張（Language Server）．型チェックとインポート解決には Pyright を中核として使い，補完・ホバー表示・定義ジャンプなどのエディタ機能を提供する．警告の設定は `python.analysis.*` で行う．
+
+  - def: reportMissingTypeStubs
+    description: |
+      本体は見つかったが型スタブが無いインポートを報告する Pyright のルール．`typeCheckingMode` が `basic`／`standard` では無効，`strict` では有効．
+
+  - def: バイトコード (bytecode)
+    description: |
+      CPython がソースコードから生成する中間命令．インタプリタ内部の仮想マシンが1命令ずつ実行する．`import` されたモジュールのものは `__pycache__/*.pyc` にキャッシュされる．
+```
+
+:::
+
+
+
+References
+----------
+- [PEP 561 – Distributing and Packaging Type Information](https://peps.python.org/pep-0561/)
+- [Pyright > Configuration](https://microsoft.github.io/pyright/#/configuration)
+- [Pyright > Import Resolution](https://microsoft.github.io/pyright/#/import-resolution)
+- [python/typeshed](https://github.com/python/typeshed)
+- [PyPI > types-PyYAML](https://pypi.org/project/types-PyYAML/)
+- [Python typing specification > Distributing type information](https://typing.python.org/en/latest/spec/distributing.html)
+- [Python documentation > Glossary > bytecode](https://docs.python.org/3/glossary.html#term-bytecode)

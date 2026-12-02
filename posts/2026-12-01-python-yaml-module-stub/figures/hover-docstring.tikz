@@ -1,0 +1,65 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.8cm, inner sep=5pt},
+    ext/.style={block, draw=darkgray, dashed, fill=white},
+    line/.style={anchor=west, align=left, inner sep=3pt},
+    card/.style={draw=navy, fill=white, rounded corners=3pt, inner sep=6pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    tag/.style={font=\footnotesize\bfseries, text=azureblue, anchor=west},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- パッケージ側のファイル ----
+  \node[block] (py)  at (0,0)    {\texttt{core.py}\\{\footnotesize 型注釈＋docstring}};
+  \node[block] (pyi) at (0,-2.6) {\texttt{\_speedups.pyi}\\{\footnotesize 型注釈＋docstring}};
+  \node[ext]   (so)  at (0,-5.2) {\texttt{\_speedups.so}\\{\footnotesize 機械語（ソース無し）}};
+  \draw[->, draw=darkgray, dashed] (pyi) -- node[sig, right] {代役} (so);
+
+  % ---- ホバー表示 1：core.py ----
+  \node[line] (s1) at (5.2,0.3)  {\texttt{(function) def load(text: str) -> dict[str, Any]}};
+  \node[line] (d1) at (5.2,-0.35) {YAML 文字列を読み込んで辞書を返す．};
+  % ---- ホバー表示 2：_speedups.pyi ----
+  \node[line] (s2) at (5.2,-2.3) {\texttt{(function) def fast\_parse(data: bytes) -> list[str]}};
+  \node[line] (d2) at (5.2,-2.95) {C 実装の高速パーサでトークン列に分解する．};
+
+  \begin{scope}[on background layer]
+    \node[card, fit=(s1)(d1)(s2.east |- s1)] (h1) {};
+    \node[card, fit=(s2)(d2)(s2.east |- s2)] (h2) {};
+  \end{scope}
+  \draw[draw=lightgray] (h1.west |- {$(s1.south)!0.5!(d1.north)$}) -- (h1.east |- {$(s1.south)!0.5!(d1.north)$});
+  \draw[draw=lightgray] (h2.west |- {$(s2.south)!0.5!(d2.north)$}) -- (h2.east |- {$(s2.south)!0.5!(d2.north)$});
+
+  \draw[wire] (py) -- (h1.west |- py);
+  \draw[wire] (pyi) -- (h2.west |- pyi);
+
+  % ---- どこから来た情報か ----
+  \node[tag] (t1) at ($(h1.east |- s1)+(0.3,0)$) {← 型注釈};
+  \node[tag] (t2) at ($(h1.east |- d1)+(0.3,0)$) {← docstring};
+  \node[tag] (t3) at ($(h2.east |- s2)+(0.3,0)$) {← 型注釈};
+  \node[tag] (t4) at ($(h2.east |- d2)+(0.3,0)$) {← docstring};
+
+  \node[note, anchor=west] at (5.2,-5.2) {型チェッカーはコードを実行しないので，\\\texttt{.so} から型も docstring も取り出せない};
+
+  % ---- ゾーン ----
+  \coordinate (ztop) at ($(h1.north)+(0,0.1)$);
+  \coordinate (zbot) at ($(so.south)+(0,-0.1)$);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(py)(pyi)(so)(py |- ztop)(so |- zbot)] (za) {};
+    \node[zone, fit=(h1)(h2)(t2)(t4)(h1.north |- ztop)(h2.south |- zbot)] (zb) {};
+  \end{scope}
+  \node[zlabel] at (za.north) {\texttt{site-packages/mypkg/}};
+  \node[zlabel] at (zb.north) {Pylance のホバー表示};
+\end{tikzpicture}
