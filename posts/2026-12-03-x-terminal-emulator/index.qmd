@@ -1,0 +1,289 @@
+---
+title: "x-terminal-emulator とは？"
+author: "Ryo Nakagami"
+date: "2026-12-03"
+date-modified: "2026-12-03"
+categories: [環境構築]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- `x-terminal-emulator` は特定のアプリの名前ではなく，Debian / Ubuntu 系で「デフォルトターミナル」を指す**共通の呼び出し名**
+- 実体は `/usr/bin/x-terminal-emulator` → `/etc/alternatives/x-terminal-emulator` → 実際のターミナル，という2段の symlink
+- `/etc/alternatives/x-terminal-emulator` の向き先は `update-alternatives` で切り替える
+- Debian 系独自の仕組みなので，Arch / Manjaro / Fedora には存在しない
+- 名前の `x-` は X Window System の名残で，Wayland セッションでも問題なく使える
+
+:::
+
+## x-terminal-emulator とは
+
+::: {#def- .custom_problem .blog-custom-border}
+### x-terminal-emulator
+
+- `x-terminal-emulator` は，Debian / Ubuntu 系のディストリビューションに用意されている「デフォルトのターミナルを起動するためのコマンド名」
+
+:::
+
+[何のためにある名前なのか]{.mini-section}
+
+アプリが「ターミナルを開いて，その中でこのコマンドを動かしたい」と考えたとき，
+`gnome-terminal` や `xterm` のように特定のターミナル名を書いてしまうと，
+そのターミナルが入っていないマシンでは動かないという問題が発生します．
+
+Debian 系では，`x-terminal-emulator` という**共通の名前**を用意することで，アプリはこの名前を呼ぶだけターミナルを呼び出すことができるようにしています．
+
+![ターミナル名の直接指定と共通の名前の比較](figures/x-terminal-emulator-why.svg){width="100%" fig-align="center"}
+
+[中身は2段の symlink]{.mini-section}
+
+- `x-terminal-emulator` の正体は symlink
+- `ls -l` で中身をたどると，2回のリンクを経由して実際のターミナルにたどり着くことがわかる
+
+```zsh
+% ls -l /usr/bin/x-terminal-emulator
+lrwxrwxrwx 1 root root 37 Jul 15  2023 /usr/bin/x-terminal-emulator -> /etc/alternatives/x-terminal-emulator*
+
+% ls -l /etc/alternatives/x-terminal-emulator
+lrwxrwxrwx 1 root root 16 Dec  3 09:44 /etc/alternatives/x-terminal-emulator -> /usr/bin/ghostty*
+```
+
+最終的な行き先だけ知りたい場合は `readlink -f` で確認可能
+
+```zsh
+% readlink -f /usr/bin/x-terminal-emulator
+/usr/bin/ghostty
+```
+
+![`x-terminal-emulator` の2段の symlink](figures/x-terminal-emulator-symlink.svg){width="100%" fig-align="center"}
+
+`/usr/bin/x-terminal-emulator` は常に `/etc/alternatives/x-terminal-emulator` を指したまま変わりません．
+デフォルトのターミナルを変えるときに書き換わるのは，真ん中の `/etc/alternatives/x-terminal-emulator` の向き先だけです．
+この「`/etc/alternatives/` に置いた symlink で，同じ役割を持つ複数のプログラムから1つを選ぶ」仕組みを
+**alternatives システム**と呼び，管理コマンドが `update-alternatives` です．
+エディタの `editor` やページャの `pager` も同じ仕組みで管理されています．
+
+
+## x-terminal-emulator を用いたデフォルト terminal app の設定
+
+ここでは Ubuntu 24.04 で，`x-terminal-emulator` の向き先を Ghostty に変える手順を説明します．
+
+[1. 現在の設定を確認する]{.mini-section}
+
+```zsh
+% update-alternatives --display x-terminal-emulator
+x-terminal-emulator - manual mode
+  link best version is /usr/bin/terminator
+  link currently points to /usr/bin/terminator
+...
+```
+
+見るのは先頭の3行だけで十分です．
+
+1. **1行目で manual か auto かを見る**
+    - `auto mode`：priority（各候補の優先度）が最大の候補が自動で選ばれている．`link best version is ...` がその候補
+    - `manual mode`：人が選んだ候補に固定されている
+2. **`link currently points to ...` で今の向き先を見る**：この例では manual mode で `/usr/bin/ghostty` に固定されている．auto mode に戻すと，`link best version is` の terminator に切り替わる
+
+[2. 対話的に切り替える]{.mini-section}
+
+```zsh
+sudo update-alternatives --config x-terminal-emulator
+```
+
+以下の順番で設定します
+
+1. 候補の一覧が表示される
+2. 使いたいターミナルの `Selection` 番号を入力
+
+
+行頭の `*` が現在の選択で，`0` は auto mode（priority 最大の候補を自動で選ぶ）です．
+次の例では `1` を入力して Ghostty を選び，manual mode に固定しています．
+
+![`update-alternatives --config` で Ghostty を選ぶ例](figures/x-terminal-emulator-example.png){width="100%" fig-align="center"}
+
+対話なしで設定したい場合（セットアップスクリプトなど）は `--set` を使います．
+
+```zsh
+sudo update-alternatives --set x-terminal-emulator /usr/bin/ghostty
+```
+
+[3. 動作を確認する]{.mini-section}
+
+```zsh
+readlink -f /usr/bin/x-terminal-emulator   # => /usr/bin/ghostty
+x-terminal-emulator -e htop                # Ghostty の中で htop が開く
+```
+
+## Appendix: symlink のデザインパターン
+
+::: {.callout-note}
+## RULE
+
+- symlink のどの使い方にも共通しているのは，**呼び出す側が使う名前**と**実際の中身**の間に1枚クッションを挟むこと
+- symlinkを活用することで，呼び出す側は名前しか知らなくても大丈夫 + 中身を差し替えても影響を受けない
+- プログラミングでいう「インタフェースと実装の分離」と同じ発想を，ファイルの置き場所のレベルで実現している
+
+:::
+
+[活用パターン]{.mini-section}
+
+| パターン | 例（Ubuntu 24.04） | うれしいこと |
+|---|---|---|
+| 切り替えポイント | `/usr/bin/x-terminal-emulator` → `/etc/alternatives/x-terminal-emulator` → `/usr/bin/ghostty` | 同じ役割の候補から1つを選び，呼び出す側を変えずに差し替えられる |
+| 安定した名前＋バージョン付きの実体 | `/usr/bin/python3` → `python3.12`，`current` → `releases/2026-12-03` | バージョンを上げても呼び出す側の記述はそのまま．戻すのも一瞬 |
+| 実体の一元管理 | `~/.zshrc` → `~/dotfiles/.zshrc` | 実体が1つなので，コピーのように中身がずれない |
+| 互換パス | `/bin` → `usr/bin`，`/etc/resolv.conf` → `../run/systemd/resolve/stub-resolv.conf` | 実体の置き場所を移しても，古いパスを使うプログラムが動き続ける |
+
+### パターン1：切り替えポイント
+
+
+::: {.callout-note}
+#### 同じ役割を持つ候補が複数あり，その中から1つを選びたいときのパターン
+
+- `x-terminal-emulator` のほか，`/usr/bin/editor`（→ `/etc/alternatives/editor` → `/usr/bin/nvim`）も同じ仕組み
+- `/etc/localtime`（→ `/usr/share/zoneinfo/Asia/Tokyo`）のように，「どのタイムゾーンを使うか」という設定値そのものを symlink の向き先で表す例もある
+
+
+:::
+
+
+`x-terminal-emulator` がわざわざ2段になっているのは，書き換える場所を1か所に集めるためです．
+`/usr/bin` はパッケージが管理する場所，`/etc` はマシンごとの設定を置く場所です．
+切り替えのたびに書き換えるリンクを `/etc/alternatives/` にまとめておけば，管理者が触るのは `/etc` 側だけで済みます．
+
+![書き換えるリンクを `/etc/alternatives/` に集める2段の symlink](figures/alternatives-two-stage.svg){width="100%" fig-align="center"}
+
+また，symlink は `ls -l` で向き先が見えるので，「今どれが選ばれているか」を誰でも確認できます．
+
+### パターン2：安定した名前＋バージョン付きの実体
+
+
+::: {.callout-note}
+### 実体にはバージョン入りの名前を付け，外からはバージョンなしの名前で呼ぶパターン
+
+- shebang に `#!/usr/bin/python3` と書いたスクリプトは，`python3` の向き先が 3.12 から別のバージョンに変わっても書き換える必要がない
+
+:::
+
+アプリのリリースを切り替える方法としてもよく使われます．
+
+```text
+releases/2026-12-01/
+releases/2026-12-03/
+current -> releases/2026-12-03     # サーバーは常に current を見る
+```
+
+切り替えはリンクを1つ書き換えるだけで，古いリリースはそのまま残ります．
+新しいリリースで問題が起きたら，`ln -sfn releases/2026-12-01 current` で1つ前に戻せます．
+
+### パターン3：実体の一元管理
+
+
+::: {.callout-note}
+#### 同じファイルを複数の場所から使いたいとき，実体を1か所にまとめるパターン
+
+- 実体は1か所だけに置き，ほかの場所にはリンクだけを置く
+- dotfiles を Git で管理し，ホームディレクトリにはリンクだけを置く方法が代表例
+
+:::
+
+同じファイルをコピーで複数の場所に置くと，片方だけ編集されて中身がずれていきます．
+symlink なら実体は1つなので，どこから開いても同じ中身です．
+
+```zsh
+ln -s ~/dotfiles/.zshrc ~/.zshrc   # 編集するのは ~/dotfiles/.zshrc だけ
+```
+
+### パターン4：互換パス
+
+
+::: {.callout-note}
+#### ファイルの置き場所を移したあとも，古いパスを symlink として残すパターン
+
+- 最近の Ubuntu では `/bin` の中身は `/usr/bin` に統合済みで，`/bin` は `/usr/bin` への symlink
+- `/etc/resolv.conf` は systemd-resolved が管理するファイルへの symlink
+
+:::
+
+`/bin` を symlink として残しているので，`#!/bin/bash` のように古いパスを書いたスクリプトも，そのまま動き続けます．
+`/etc/resolv.conf` が systemd-resolved の管理するファイルを指しているのも，「`/etc/resolv.conf` を読む」という昔からの約束を守ったまま，実体の管理をサービスに任せるためです．
+
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: symlink (シンボリックリンク)
+    description: |
+      別のファイルやディレクトリへの参照だけを持つ特殊なファイル．
+      開いたり実行したりすると，参照先のファイルが使われる．
+      `ls -l` では `リンク名 -> 参照先` の形で表示される．
+
+  - def: alternatives システム
+    description: |
+      Debian / Ubuntu で，同じ役割を持つ複数のプログラム（ターミナル，エディタなど）から1つを選ぶ仕組み．
+      `/etc/alternatives/` に置いた symlink の向き先を変えることで切り替える．
+
+  - def: update-alternatives
+    description: |
+      alternatives システムを管理するコマンド．
+      `--display` で確認，`--config` で対話的に選択，`--set` で直接指定，`--auto` で自動選択に戻す．
+
+  - def: priority / auto mode / manual mode
+    description: |
+      priority は各候補の優先度．auto mode では priority が最大の候補が自動で選ばれ，
+      新しい候補がインストールされると向き先が変わることがある．
+      manual mode では人が選んだ候補に固定される．
+
+  - def: 仮想パッケージ (virtual package)
+    description: |
+      実体のファイルを持たない「機能の名前」としてのパッケージ．
+      複数の実パッケージが `Provides:` で同じ仮想パッケージを提供でき，
+      `x-terminal-emulator` は xterm や gnome-terminal などが提供する．
+
+  - def: Debian Policy
+    description: |
+      Debian のパッケージが従うべきルールをまとめた文書．
+      ターミナルが `x-terminal-emulator` として登録される条件（`-e` と `-T` への対応など）も定めている．
+
+  - def: X Window System (X11) / Wayland
+    description: |
+      Linux のデスクトップでウィンドウを表示するための仕組み（ディスプレイサーバーのプロトコル）．
+      X11 が長く使われてきたが，Ubuntu などの最近の GNOME では Wayland が標準になっている．
+
+  - def: PATH
+    description: |
+      コマンド名だけで実行したときに，シェルやプログラムが実行ファイルを探すディレクトリの一覧．
+      先頭に書かれたディレクトリほど優先して探される．
+
+  - def: Terminal=true
+    description: |
+      `.desktop` ファイル（アプリのランチャー定義）の項目の1つ．
+      `true` のアプリはターミナルの中で動くプログラムなので，起動時にターミナルのウィンドウが一緒に開かれる．
+
+  - def: xdg-terminal-exec
+    description: |
+      デスクトップ環境をまたいで「デフォルトのターミナルでコマンドを実行する」ために提案されている仕組み．
+      Debian / Ubuntu の GLib は，これが `PATH` 上にあれば最優先で使う．
+
+```
+
+:::
+
+## References
+
+- [Debian Policy Manual: 11.8.3 Packages providing a terminal emulator](https://www.debian.org/doc/debian-policy/ch-customized-programs.html#packages-providing-a-terminal-emulator)
+- [update-alternatives(1) — Debian Manpages](https://manpages.debian.org/stable/dpkg/update-alternatives.1.en.html)
+- GLib の Debian パッケージ付属ドキュメント：`/usr/share/doc/libglib2.0-0t64/README.Debian.gz`

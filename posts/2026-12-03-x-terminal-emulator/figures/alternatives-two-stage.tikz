@@ -1,0 +1,69 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, minimum width=4.6cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    cand/.style={draw=navy, fill=aliceblue, rounded corners=3pt, align=center,
+                 minimum height=0.65cm, minimum width=3.6cm, inner sep=3pt},
+    off/.style={cand, draw=lightgray, fill=white, text=darkgray},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy, align=center},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    wire/.style={->, draw=navy},
+    offwire/.style={->, draw=lightgray, dashed},
+  ]
+  % ---- 1段目：/usr/bin の共通名（固定） ----
+  \node[block] (u1) at (0,0) {\texttt{/usr/bin/}\\\texttt{x-terminal-emulator}};
+  \node[block, below=1.9cm of u1] (u2) {\texttt{/usr/bin/editor}};
+
+  % ---- 2段目：/etc/alternatives の切り替えリンク ----
+  \node[accent, right=2.0cm of u1] (a1) {\texttt{/etc/alternatives/}\\\texttt{x-terminal-emulator}};
+  \node[accent, right=2.0cm of u2] (a2) {\texttt{/etc/alternatives/}\\\texttt{editor}};
+
+  % ---- 候補（実体） ----
+  \node[cand, right=2.0cm of a1] (t1) {\texttt{/usr/bin/ghostty}};
+  \node[off, above=0.2cm of t1] (t0) {\texttt{/usr/bin/terminator}};
+  \node[off, below=0.2cm of t1] (t2) {\texttt{/usr/bin/xterm}};
+
+  \node[cand, right=2.0cm of a2] (e1) {\texttt{/usr/bin/nvim}};
+  \node[off, above=0.2cm of e1] (e0) {\texttt{/usr/bin/vim.basic}};
+  \node[off, below=0.2cm of e1] (e2) {\texttt{/usr/bin/nano}};
+
+  % ---- 配線 ----
+  \draw[wire] (u1) -- (a1);
+  \draw[wire] (u2) -- (a2);
+  \draw[wire] (a1.east) -- (t1.west);
+  \draw[offwire] (a1.east) -- (t0.west);
+  \draw[offwire] (a1.east) -- (t2.west);
+  \draw[wire] (a2.east) -- (e1.west);
+  \draw[offwire] (a2.east) -- (e0.west);
+  \draw[offwire] (a2.east) -- (e2.west);
+
+  % ---- ゾーン ----
+  \coordinate (ztop) at ($(t0.north)+(0,0.05)$);
+  \coordinate (zbot) at ($(e2.south)+(0,-0.05)$);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(u1)(u2)(u1 |- ztop)(u1 |- zbot)] (zu) {};
+    \node[zone, fit=(a1)(a2)(a1 |- ztop)(a1 |- zbot)] (za) {};
+  \end{scope}
+  \node[zlabel] at (zu.north) {\texttt{/usr/bin}：パッケージが管理};
+  \node[zlabel] at (za.north) {\texttt{/etc}：マシンごとの設定};
+  \node[zlabel] at (zu.north -| t1.north) {候補（実体）};
+
+  \node[step, anchor=south] at ([yshift=0.65cm]zu.north) {① 呼び出し名（固定）};
+  \node[step, anchor=south] at ([yshift=0.65cm]za.north) {② 切り替えポイント（ここだけ書き換える）};
+
+  \node[note, below=2mm of zu.south] {パッケージが置き，\\向き先は変わらない};
+  \node[note, below=2mm of za.south] {\texttt{update-alternatives} が向き先を書き換える\\\texttt{ls -l} で今の選択が見える};
+  \node[note, anchor=north] at ([yshift=-2mm]zu.south -| t1.south) {実線：選ばれている候補\\破線：選ばれていない候補};
+\end{tikzpicture}
