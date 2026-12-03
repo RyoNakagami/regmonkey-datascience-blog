@@ -225,3 +225,35 @@ tag-search *args:
     fi
     printf '%s\n' "$result" | column -t -s$'\t'
     echo "$(printf '%s\n' "$result" | wc -l) posts matched" >&2
+
+[doc("記事を git add して git agent-commit でコミット")]
+[positional-arguments]
+add *paths:
+    #!/usr/bin/env bash
+    # Usage: just add <path>...
+    #
+    # 指定したパスを git add し，git agent-commit でコミットします。
+    # 以下と同等です:
+    #   git add <path>...
+    #   git agent-commit --rule docs/COMMITRULES.md --exclude '*.svg' --exclude '*.png'
+    #
+    # Arguments:
+    #   path  ステージするファイル・ディレクトリ（複数可，相対パスは実行ディレクトリ基準）
+    #
+    # Examples:
+    #   just add posts/2026-12-03-x-terminal-emulator
+    #   just add posts/2026-12-03-x-terminal-emulator justfile
+    set -euo pipefail
+    case "${1:-}" in
+      ""|-h|--help|help)
+        exec "{{just_executable()}}" --justfile "{{justfile()}}" help add ;;
+    esac
+    # 相対パスを just 実行時のカレントディレクトリ基準で解釈する
+    cd "{{invocation_directory()}}"
+    git add -- "$@"
+    cd "{{justfile_directory()}}"
+    if git diff --cached --quiet; then
+      echo "error: ステージされた変更がありません" >&2
+      exit 1
+    fi
+    git agent-commit --rule docs/COMMITRULES.md --exclude '*.svg' --exclude '*.png'
