@@ -1,0 +1,46 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\newcommand{\num}[1]{\textcolor{azureblue}{\textbf{#1}}}
+\newcommand{\proto}[1]{\textcolor{azureblue}{\texttt{#1}}}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.4cm, minimum width=3.4cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt, align=center},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- ブロック ----
+  \node[block, minimum width=2.8cm] (kb) at (0,0) {\textbf{ユーザー}\\[2pt]{\footnotesize キーボード}};
+  \node[accent] (comp) at (5.2,0)  {\textbf{Wayland}\\\textbf{Compositor}};
+  \node[block]  (im)   at (12.3,0) {\textbf{IM Service}\\[2pt]{\footnotesize Fcitx5 / IBus}};
+  \node[block]  (eng)  at (12.3,3.4) {\textbf{日本語変換エンジン}\\[2pt]{\footnotesize Mozc}};
+  \node[block]  (app)  at (5.2,-3.6) {\textbf{アプリ}\\[2pt]{\footnotesize フォーカス中の入力欄}};
+
+  % ❶ ユーザー → Compositor
+  \draw[wire] (kb) -- node[sig, above] {\num{❶} キー入力} (comp);
+
+  % ❷ / ❺ Compositor ⇄ IM Service（input-method-v2）
+  \draw[wire] ([yshift=3mm]comp.east) -- node[sig, above] {\num{❷} キーイベント} ([yshift=3mm]im.west);
+  \draw[wire] ([yshift=-3mm]im.west) -- node[sig, below] {\num{❺} preedit / commit} ([yshift=-3mm]comp.east);
+  \node[font=\footnotesize] at ($(comp.east)!0.5!(im.west)+(0,1.05)$) {\proto{input-method-v2}};
+
+  % ❸ / ❹ IM Service ⇄ 変換エンジン
+  \draw[wire] ([xshift=-4mm]im.north) -- node[sig, left] {\num{❸} 読み} ([xshift=-4mm]eng.south);
+  \draw[wire] ([xshift=4mm]eng.south) -- node[sig, right] {\num{❹} 変換候補} ([xshift=4mm]im.north);
+
+  % ❻ Compositor ⇄ アプリ（text-input-v3）
+  \draw[wire] ([xshift=-4mm]app.north) -- node[sig, left] {入力欄の有効化\\カーソル位置} ([xshift=-4mm]comp.south);
+  \draw[wire] ([xshift=4mm]comp.south) -- node[sig, right, align=left]
+    {\proto{text-input-v3}\\[2pt]\num{❻} preedit / commit} ([xshift=4mm]app.north);
+
+  % アプリと IM Service は直接つながらない
+  \draw[draw=darkgray, dashed] (app.east) -| node[sig, below, pos=0.3] {アプリと IM Service は直接通信しない} (im.south);
+\end{tikzpicture}

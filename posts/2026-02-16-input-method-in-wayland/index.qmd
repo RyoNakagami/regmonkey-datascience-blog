@@ -1,0 +1,273 @@
+---
+title: "Waylandにおける日本語入力の仕組み"
+author: "Ryo Nakagami"
+date: "2026-02-16"
+date-modified: "2026-12-04"
+categories: [Linux, Ubuntu, 環境構築]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- Input Method は「IM フレームワーク（Fcitx5 / IBus）」と「変換エンジン（Mozc）」の2層で日本語入力を実現している
+- Wayland では `text-input-v3`（アプリ ↔ compositor）と `input-method-v2`（compositor ↔ IM）などのプロトコルで入力をやり取りする．ただし IM 側の連携方法は compositor ごとに異なる
+- キー入力は必ず Wayland compositor を経由し，compositor が IM とアプリの仲介役となる
+- X11 と異なり，フォーカスを持つアプリ以外はキー入力を覗けない．フォーカス管理とプロセス分離を前提としたセキュアな設計になっている
+
+:::
+
+## Input Methodとは
+
+::: {#def- .custom_problem .blog-custom-border}
+### Input Method
+
+- ユーザーが入力デバイスでネイティブに使用できる文字列を使用して，入力デバイスでネイティブに使用できない文字を生成できるようにするオペレーティングシステムのコンポーネントまたはプログラム
+
+:::
+
+
+
+キーボードのキーは基本的にアルファベットや記号と1対1に対応しているため，日本語のように文字数の多い言語は「キー入力 → 読み（ひらがな）→ 漢字かな交じり文」という変換を経て入力する必要があります．この変換を担うソフトウェア群を **Input Method (IM)** と呼びます．
+
+
+[変換エンジンとIMF]{.mini-section}
+
+::: {#def- .custom_problem .blog-custom-border}
+### インプットメソッドフレームワーク
+
+- インプットメソッドと他のアプリケーションを結び付けるための機能やライブラリを含んでいるソフトウエアのこと
+- 例として, IBus, Fcitx, Fcitx5がある．
+
+:::
+
+Linux の日本語入力環境は，役割の異なる2つのコンポーネントの組み合わせで構成されています．
+
+| コンポーネント | 役割 | 代表例 |
+|---|---|---|
+| IM フレームワーク（IM Service） | キーイベントの受け取り，未確定文字列（preedit）の管理，候補ウィンドウの表示，確定文字列のアプリへの送信 | Fcitx5, IBus |
+| 日本語変換エンジン | 読みから漢字かな交じり文への変換，変換候補の生成 | Mozc, Anthy, SKK |
+
+IM フレームワークは「入力の交通整理役」，変換エンジンは「辞書と変換ロジック」と捉えるとわかりやすいです．例えば Ubuntu のデフォルトでは IBus + Mozc（`ibus-mozc`），Fcitx5 を使う場合は Fcitx5 + Mozc（`fcitx5-mozc`）という組み合わせになります．
+
+![IM フレームワークと日本語変換エンジンの役割分担と組み合わせの例](figures/im-components.svg){width="100%" fig-align="center"}
+
+::: {.callout-note}
+## 入力中の文字列の状態
+
+| 状態 | 説明 |
+|---|---|
+| preedit（未確定文字列） | 下線付きで表示される，まだ変換中の文字列 |
+| commit（確定文字列） | Enter などで確定し，アプリのテキストとして挿入される文字列 |
+
+IM はこの preedit と commit を区別してアプリに伝える必要があり，そのための通信路が後述の Wayland プロトコルです．
+
+:::
+
+## Waylandにおける日本語入力環境
+
+このセクションを読む前に
+
+```zsh
+% echo $XDG_SESSION_TYPE
+wayland
+```
+となるか確認してください．X11 の場合は，異なる日本語入力アーキテクチャーとなります．
+
+### Wayland Input Method の全体像
+
+::: {.callout-note}
+## Wayland Input Method
+
+- `text-input-v3` / `input-method-v2` プロトコルで標準化された入力方式
+- Wayland compositor が入力を一元管理し，IM は compositor 経由でアプリと連携
+- フォーカス管理とプロセス分離を前提としたセキュア設計
+
+:::
+
+![Wayland における日本語入力の流れ](figures/wayland-im-flow.svg){width="100%" fig-align="center"}
+
+Wayland では，ユーザーのキー入力からアプリに文字が届くまでに以下の流れをたどります．
+
+| ステップ | 経路 | 内容 |
+|---|---|---|
+| 1 | user → Wayland Compositor | キーボード入力はまず compositor が受け取る |
+| 2 | Compositor → IM Service | フォーカス中のテキスト入力欄が IM を有効にしている場合，compositor がキーイベントを IM Service（Fcitx5 / IBus）に転送する（`input-method-v2`） |
+| 3 | IM Service → 変換エンジン | IM Service が読みを日本語変換エンジン（Mozc）に渡す |
+| 4 | 変換エンジン → IM Service | Mozc が変換候補・変換結果を返す |
+| 5 | IM Service → Compositor | IM Service が preedit / commit 文字列を compositor に返す（`input-method-v2`） |
+| 6 | Compositor → Application | compositor がフォーカス中のアプリに preedit / commit 文字列を届ける（`text-input-v3`） |
+: {tbl-colwidths="[20,40,40]"}
+
+ポイントは，**IM Service とアプリが直接通信しない**ことです．アプリは compositor とだけ `text-input-v3` で話し，IM Service は compositor とだけ `input-method-v2` で話します．compositor がその間の仲介役となります．
+
+ただし，これは Wayland ネイティブのプロトコルを使う場合のモデルです．`QT_IM_MODULE=fcitx` のように GTK/Qt の IM モジュールを使う設定にした場合は，Wayland 上でもアプリと IM Service が D-Bus で直接通信します．
+
+### 2つのプロトコルの役割
+
+| プロトコル | 通信相手 | 主なやり取り |
+|---|---|---|
+| `text-input-v3` | アプリ ↔ compositor | アプリ → compositor: テキスト入力欄の有効化/無効化，カーソル位置（候補ウィンドウの表示位置），周辺テキスト，入力欄の種類<br>compositor → アプリ: preedit 文字列，commit 文字列 |
+| `input-method-v2` | compositor ↔ IM Service | compositor → IM: キーイベント，入力欄の状態<br>IM → compositor: preedit 文字列，commit 文字列 |
+
+アプリ側から見ると「IM が何であるか」を気にせず `text-input-v3` を実装すれば日本語入力に対応でき，IM 側から見ると「どのアプリか」を気にせず `input-method-v2` を実装すればよい，という疎結合な構成になっています．
+
+
+### X11 との違い：セキュリティ設計
+
+X11 では，任意のクライアントが他のウィンドウ宛てのキー入力を取得できてしまうため，キーロガーを容易に作れるという構造的な問題がありました．IM も XIM や GTK/Qt の IM モジュールを通じて，アプリプロセスと直接やり取りする設計でした．
+
+![X11 では他のクライアントもキー入力を取得できるが，Wayland ではフォーカス中のアプリにしか届かない](figures/x11-vs-wayland-keylog.svg){width="100%" fig-align="center"}
+
+Wayland では次のようにセキュリティを前提とした設計になっています．
+
+| 観点 | X11 | Wayland |
+|---|---|---|
+| キー入力の配送 | 任意のクライアントが他ウィンドウの入力を取得可能 | compositor がフォーカス中のアプリにのみ配送 |
+| IM とアプリの関係 | XIM / IM モジュール経由で直接連携 | 原則 compositor 経由で連携（IM モジュールを使う場合は直接連携） |
+| IM が入力を受け取る条件 | アプリ（XIM / IM モジュール）が IM にキーイベントを渡したとき | フォーカス中のテキスト入力欄が IM を有効化しているときのみ |
+
+また，Mozc の変換処理は `mozc_server` という独立したプロセスが担い，IM フレームワークとはプロセス間通信でやり取りします．IM フレームワーク・変換エンジン・アプリがそれぞれ別のプロセスで動作する構成です．
+
+
+## Appendix: Fcitx5のインストールと設定
+
+
+::: {.callout-note}
+## Ubuntu（GNOME）で Fcitx5 + Mozc を使う場合の手順
+
+```zsh
+% sudo apt install fcitx5-mozc
+% im-config -n fcitx5
+% reboot  # 再ログインでも可
+```
+
+![Fcitx5 + Mozc の導入手順と各ステップで行われること](figures/fcitx5-setup-steps.svg){width="100%" fig-align="center"}
+
+:::
+
+[Step 1: パッケージの導入]{.mini-section}
+
+`fcitx5-mozc` は `fcitx5` 本体と `mozc-server` に依存しているため，このパッケージを指定するだけで必要なものが一緒にインストールされます．また，`fcitx5` の推奨パッケージとして，GTK/Qt 用の IM モジュール（`fcitx5-frontend-all`），設定ツール（`fcitx5-config-qt`），`im-config` も入ります．
+
+[Step 2: 使う IM の切り替え]{.mini-section}
+
+`im-config -n fcitx5` は，ログイン時に起動する IM を Fcitx5 に切り替えるコマンドです．ユーザーごとの設定ファイル `~/.xinputrc` に次の内容を書き込むだけなので，`sudo` は不要です．
+
+```bash
+# im-config(8) generated on ...
+run_im fcitx5
+```
+
+[Step 3: 再ログイン / 再起動]{.mini-section}
+
+設定はログイン時に読み込まれるため，反映には再ログインか再起動が必要です．ログイン時に im-config が `/usr/share/im-config/data/23_fcitx5.rc` を実行し，次の2つを行います．
+
+- 環境変数 `XMODIFIERS=@im=fcitx`，`GTK_IM_MODULE=fcitx`，`QT_IM_MODULE=fcitx`，`SDL_IM_MODULE=fcitx` を設定する
+- `fcitx5 -d` で Fcitx5 をデーモンとして起動する
+
+`GTK_IM_MODULE=fcitx` が設定されるため，GTK アプリは Wayland のプロトコル（`text-input-v3`）ではなく IM モジュール経由で Fcitx5 と直接通信します．
+
+[Step 4: 動作確認]{.mini-section}
+
+`fcitx5-configtool` で設定画面を開き，「現在の入力メソッド」に Mozc が入っているかを確認します．入っていなければ，右側の一覧から Mozc を追加します．環境変数と起動状況は次のコマンドで確認できます．
+
+```zsh
+% echo $GTK_IM_MODULE $QT_IM_MODULE $XMODIFIERS
+fcitx fcitx @im=fcitx
+% pgrep -a 'fcitx5|mozc'
+4564 /usr/bin/fcitx5
+5870 /usr/lib/mozc/mozc_server
+```
+
+うまく動かない場合は `fcitx5-diagnose` を実行すると，環境変数・フロントエンド・アドオンの状態をまとめて診断できます．
+
+### im-config コマンド
+
+::: {#cmd- .custom_command .blog-custom-border}
+### im-config コマンド
+
+- ログイン時に起動する IM フレームワーク（IMF）を設定するコマンド（im-config - set up input method framework configuration）
+- 一般ユーザーで実行するとユーザー設定 `~/.xinputrc` を，root で実行するとシステム設定 `/etc/X11/xinit/xinputrc` を更新する．ログイン時はユーザー設定が優先される
+- 変換エンジン（Mozc など）の有効化は対象外．各 IMF の設定ツールで行う
+
+```bash
+im-config [OPTION]
+```
+
+:::
+
+[options]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| オプション | 意味 | 補足 |
+|---|---|---|
+| `-l` | 利用可能な IMF を一覧表示する | 対応パッケージがインストール済みのものだけを表示する．`-a` を併用すると未インストールのものも表示する |
+| `-n <IMF名>` | 使用する IMF を設定する | `none` を指定すると im-config では IM を起動せず，デスクトップの既定に任せる |
+| `-m` | 現在の設定値を一覧表示する | システム設定・ユーザー設定・ロケールごとの自動設定を順に表示する |
+
+::::
+
+[使用例]{.mini-section}
+
+利用可能な IMF を調べる場合は `-l` オプションを使います．
+
+```zsh
+% im-config -l
+ ibus fcitx5 xim
+```
+
+上で使った `-n` オプションは IMF を設定するオプションで，ここでは `fcitx5` を指定しています．
+
+```zsh
+% im-config -n fcitx5
+```
+
+設定が適切にできているかを確認するには `-m` オプションを使います．
+
+```zsh
+% im-config -m
+fcitx5      # active configuration (system)
+fcitx5      # active configuration (user)
+ibus        # automatic configuration for the current locale
+            # override configuration for the current locale
+ibus        # automatic configuration for most locales
+```
+
+1〜2行目がそれぞれシステム設定とユーザー設定で，ここが `fcitx5` になっていれば設定は反映されています．3行目以降はロケールから自動で選ばれる IMF で，Ubuntu の日本語環境では `ibus` が既定です．
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: Wayland Compositor
+    description: |
+      Wayland におけるディスプレイサーバー兼ウィンドウマネージャ．入力デバイスからのイベントを受け取り，フォーカス中のアプリに配送する．GNOME の Mutter，KDE の KWin，sway，Hyprland などが該当する．
+
+  - def: Mozc
+    description: |
+      Google 日本語入力のオープンソース版．変換処理は `mozc_server` という独立したプロセスで動作する．
+
+  - def: XWayland
+    description: |
+      Wayland セッション上で X11 アプリを動かすための互換レイヤー．XWayland 上のアプリは X11 の仕組み（XIM / IM モジュール）で日本語入力を行う．
+
+  - def: $XDG_SESSION_TYPE
+    description: |
+      現在のログインセッションの種類を表す環境変数．ログイン時にディスプレイマネージャ（GDM など）や systemd-logind によって設定され，`wayland`，`x11`，`tty` などの値をとる．`echo $XDG_SESSION_TYPE` で，デスクトップが Wayland と X11 のどちらで動作しているかを確認できる．
+```
+
+:::
+
+References
+----------
+- [fcitx5-mozcを用いた日本語入力設定](https://ryonakagami.github.io/2023/08/12/ubuntu-japanese-input-mozc/)
