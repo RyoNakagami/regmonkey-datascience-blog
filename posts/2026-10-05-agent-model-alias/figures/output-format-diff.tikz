@@ -1,0 +1,75 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.2mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    opt/.style={draw=navy, fill=white, rounded corners=3pt, align=center,
+                minimum height=0.9cm, minimum width=5.4cm, inner sep=4pt},
+    chip/.style={draw=navy, fill=aliceblue, rounded corners=3pt, align=center,
+                 minimum height=0.8cm, minimum width=2.9cm, inner sep=3pt, font=\footnotesize},
+    final/.style={chip, fill=paleskyblue},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    note/.style={font=\footnotesize, text=darkgray, anchor=west, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % chip の中心 x 座標
+  \def\xa{5.1} \def\xb{8.5} \def\xc{11.9} \def\xd{15.3} \def\xn{17.2}
+
+  % ---------- Claude Code ----------
+  \node[opt] (ct) at (0,0) {\texttt{--output-format text}\\（既定）};
+  \node[final] (ct1) at (\xa,0) {最終回答のテキスト};
+  \draw[wire] (ct) -- (ct1);
+  \node[note] at (\xn,0) {終了時に1回出力};
+
+  \node[opt] (cj) at (0,-1.3) {\texttt{--output-format json}};
+  \node[final, minimum width=13.1cm] (cj1) at ({(\xa+\xd)/2},-1.3)
+    {\texttt{\{ result, session\_id, modelUsage, total\_cost\_usd, usage, … \}}};
+  \draw[wire] (cj) -- (cj1);
+  \node[note] at (\xn,-1.3) {終了時に1つの JSON};
+
+  \node[opt] (cs) at (0,-2.6) {\texttt{--output-format stream-json}\\（\texttt{--verbose} が必要）};
+  \node[chip] (cs1) at (\xa,-2.6) {\texttt{system / init}};
+  \node[chip] (cs2) at (\xb,-2.6) {\texttt{assistant}};
+  \node[chip, draw=none, fill=none] (cs3) at (\xc,-2.6) {…};
+  \node[final] (cs4) at (\xd,-2.6) {\texttt{result}};
+  \draw[wire] (cs) -- (cs1);
+  \draw[wire] (cs1) -- (cs2);
+  \draw[wire] (cs2) -- (cs3);
+  \draw[wire] (cs3) -- (cs4);
+  \node[note] at (\xn,-2.6) {1行1イベント（JSONL）\\\texttt{init} に \texttt{model}};
+
+  % ---------- Codex ----------
+  \node[opt] (xt) at (0,-5.4) {テキスト（既定）};
+  \node[final] (xt1) at (\xa,-5.4) {最終回答のテキスト};
+  \draw[wire] (xt) -- (xt1);
+  \node[note] at (\xn,-5.4) {ヘッダー・途中経過は stderr};
+
+  \node[opt] (xj) at (0,-6.7) {\texttt{--json}};
+  \node[chip] (xj1) at (\xa,-6.7) {\texttt{thread.started}};
+  \node[chip] (xj2) at (\xb,-6.7) {\texttt{turn.started}};
+  \node[chip] (xj3) at (\xc,-6.7) {\texttt{item.completed}};
+  \node[final] (xj4) at (\xd,-6.7) {\texttt{turn.completed}};
+  \draw[wire] (xj) -- (xj1);
+  \draw[wire] (xj1) -- (xj2);
+  \draw[wire] (xj2) -- (xj3);
+  \draw[wire] (xj3) -- (xj4);
+  \node[note] at (\xn,-6.7) {1行1イベント（JSONL）\\モデル名は含まれない};
+
+  % ---------- ゾーン ----------
+  \coordinate (zr) at (20.9,0);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(ct)(cs)(zr)] (zc) {};
+    \node[zone, fit=(xt)(xj)(zr |- xj)] (zx) {};
+  \end{scope}
+  \node[zlabel] at (zc.north west) {Claude Code：\texttt{claude -p}};
+  \node[zlabel] at (zx.north west) {Codex：\texttt{codex exec}};
+\end{tikzpicture}

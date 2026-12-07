@@ -1,0 +1,396 @@
+---
+title: "Claude Code と Codex の headless mode: モデルの指定と確認方法"
+author: "Ryo Nakagami"
+date: "2026-10-05"
+date-modified: "2026-12-07"
+categories: [claude code, codex]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+::: {.callout-note}
+## TL;DRs
+
+- 検証環境はClaude Code 2.1.335, codex-cli 0.171.0
+
+:::
+
+## 1. headless mode とは
+
+::: {#def- .custom_problem .blog-custom-border}
+### headless mode
+
+- headless mode は，対話用の REPL を起動せずにコーディングエージェントを動かす実行形態
+- CI/CDパイプライン，バッチ処理，スクリプト自動化など，自動実行が必要な場面で活用される
+
+:::
+
+プロンプトを引数や標準入力で渡すと，エージェントが処理を終えた時点で結果を標準出力に書き出して終了します．
+
+![REPL と headless mode の処理の流れ](./figures/repl-vs-headless.svg){width="100%"}
+
+どちらもプロンプトを読み取り（Read），エージェントが処理し（Eval），結果を出力する（Print）点は同じです．
+違いは Print の後で，REPL は次の入力を待つために Read へ戻る（Loop）のに対し，headless mode は1回で終了します．
+
+:::: {.no-border-top-table}
+
+| | REPL（対話モード） | headless mode |
+|---|---|---|
+| 入力 | TUI 上でやり取りする | 引数・標準入力で一度に渡す |
+| 出力 | TUI に表示する | 標準出力（テキスト / JSON）に書き出す |
+| 終了 | ユーザーが閉じるまで続く | 処理が終わると自動で終了する |
+| 主な用途 | 日常の開発作業 | シェルスクリプト，CI，パイプ処理 |
+: {tbl-colwidths="[16,42,42]"}
+
+::::
+
+## 2. headless でのコーディングエージェントの実行方法
+
+::: {#cmd- .custom_command .blog-custom-border}
+### `claude -p` と `codex exec`
+
+:::: {.no-border-top-table}
+
+| 項目 | Claude Code | Codex |
+|---|---|---|
+| 実行 | `claude -p "<prompt>"` | `codex exec "<prompt>"`（`codex e` も可） |
+| 標準入力 | パイプで渡した内容をプロンプトと併せて読む（`claude -p "<prompt>" < file`） | プロンプト省略時または `-` 指定時は stdin をプロンプトとして読む．プロンプトと併用すると `<stdin>` ブロックとして追記 |
+| 標準出力 | 最終回答 | 最終回答（実行設定のヘッダーは stderr） |
+| 出力形式 | `--output-format text / json / stream-json` | テキスト（既定），`--json` で JSONL |
+: {tbl-colwidths="[18,41,41]"}
+
+::::
+
+:::
+
+### 実行可能ディレクトリの違い
+
+`claude -p` はどのディレクトリでも実行できますが，`codex exec` は Git リポジトリの外では実行を拒否します．
+
+- Claude Code: ディレクトリの制約なし．headless mode ではワークスペースの trust ダイアログもスキップされる
+- Codex: Git リポジトリ外ではエラーで終了する（終了コード `1`）．`--skip-git-repo-check` を付けると実行できる
+
+```zsh
+# Git リポジトリ外で実行する
+% claude -p "1+1"
+1 + 1 = 2
+% codex exec "1+1"
+Not inside a trusted directory and --skip-git-repo-check was not specified.
+% codex exec --skip-git-repo-check "1+1"
+2
+```
+
+エラーメッセージは「trusted directory」ですが，判定の基準は `~/.codex/config.toml` の trust 設定ではなく，
+**Git リポジトリの中かどうか**です．手元で試すと次の結果になりました．
+
+:::: {.no-border-top-table}
+
+| ディレクトリ | `config.toml` で trusted | `codex exec` の結果 |
+|---|---|---|
+| Git リポジトリ | あり | 実行される |
+| Git リポジトリ（`git init` しただけ） | なし | 実行される |
+| Git リポジトリ外（`~`） | あり | エラー |
+| Git リポジトリ外（一時ディレクトリ） | なし | エラー |
+: {tbl-colwidths="[44,26,30]"}
+
+::::
+
+`[projects."<path>"]` に `trust_level = "trusted"` を書いても，Git リポジトリ外では `--skip-git-repo-check` が必要です．
+
+
+### 標準入力の差分
+
+![標準入力の扱い](./figures/stdin-diff.svg){width="85%"}
+
+入力の渡し方は両ツールで共通です．引数のプロンプトと標準入力を同時に渡すと，両方をまとめて1つの入力として読みます．
+引数を省略すると，標準入力の内容だけがプロンプトになります．
+
+```zsh
+# ファイルの内容をプロンプトと併せて渡す
+% claude -p "What is the secret word? Answer with one word." < in.txt
+Banana
+% codex exec "What is the secret word? Answer with one word." < in.txt
+banana
+
+# 標準入力だけをプロンプトにする（Codex は - を明示してもよい）
+% echo "Reply with exactly: pong" | claude -p
+pong
+% echo "Reply with exactly: pong" | codex exec -
+pong
+```
+
+[標準入力が端末ではないのに何も流れてこないとき]{.mini-section}
+
+cron や CI，別のプログラムからの呼び出しでは，標準入力が開いたままのパイプになっていることがあります．
+このとき，Claude CodeとCodexは次のように挙動が変わります
+
+- Claude Code: 3秒待ってから警告を表示し，標準入力なしで処理を続ける
+- Codex: `Reading additional input from stdin...` と表示し，EOF が来るまで待ち続ける（処理が始まらない）
+- `< /dev/null` を付けておくと，標準入力が「中身が空で，すぐ EOF になる入力」に差し替わるので，標準入力を使わないスクリプトでは，どちらのツールでも `< /dev/null` を付けておくのが安全
+
+```zsh
+# 何も書き込まれないパイプを標準入力につなぐ
+% sleep 30 | timeout 15 claude -p "reply with: ok"
+Warning: no stdin data received in 3s, proceeding without it. ...
+ok
+% sleep 30 | timeout 15 codex exec "reply with: ok"
+Reading additional input from stdin...
+# 15秒後に timeout で終了（終了コード 124）
+```
+
+
+### 標準出力の差分
+
+![標準出力と標準エラー出力に書き出される内容](./figures/stdout-diff.svg){width="100%"}
+
+テキスト出力のとき，標準出力に書き出されるのはどちらも**最終回答だけ**です．
+そのため，パイプで次のコマンドに渡したりファイルに保存したりする使い方は，両ツールで同じように書けます．
+
+差は標準エラー出力にあります．
+
+- Claude Code: 通常は何も出ない（警告があるときのみ）
+- Codex: 実行設定のヘッダー（`model`，`sandbox`，`reasoning effort` など），プロンプトと回答の経過，`tokens used` を出力する
+
+```zsh
+% claude -p "reply with: ok" < /dev/null 2> err.txt
+ok
+% wc -c < err.txt
+0
+
+% codex exec "reply with: ok" < /dev/null 2> err.txt
+ok
+% cat err.txt
+Reading additional input from stdin...
+OpenAI Codex v0.171.0
+--------
+workdir: ...
+model: gpt-6-astra
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: high
+...
+--------
+user
+reply with: ok
+codex
+ok
+tokens used
+16,099
+```
+
+Codex の実行ログを残したい場合は `2> codex.log` のように標準エラー出力を保存しておくと，どのモデル・設定で実行されたかを後から確認できます．
+
+### 出力形式の差分
+
+![出力形式ごとの出力内容](./figures/output-format-diff.svg){width="100%"}
+
+Claude Code は `--output-format` で3種類の出力形式を選べます．
+
+:::: {.no-border-top-table}
+
+| 形式 | 出力のタイミング | 内容 |
+|---|---|---|
+| `text`（既定） | 終了時に1回 | 最終回答のテキスト |
+| `json` | 終了時に1回 | `result`，`session_id`，`modelUsage`，`total_cost_usd`，`usage` などを含む1つの JSON |
+| `stream-json` | 処理中に逐次 | 1行1イベントの JSONL（`system`/`init` → `assistant` → … → `result`）．`--verbose` が必要 |
+: {tbl-colwidths="[20,20,60]"}
+
+::::
+
+Codex はテキスト（既定）と `--json` の2種類です．
+
+:::: {.no-border-top-table}
+
+| 形式 | 出力のタイミング | 内容 |
+|---|---|---|
+| テキスト（既定） | 終了時に1回 | 最終回答のテキスト（ヘッダー・経過は標準エラー出力） |
+| `--json` | 処理中に逐次 | 1行1イベントの JSONL（`thread.started` → `turn.started` → `item.completed` → `turn.completed`） |
+: {tbl-colwidths="[20,20,60]"}
+
+::::
+
+```zsh
+% codex exec --json "reply with: ok" < /dev/null
+{"type":"thread.started","thread_id":"..."}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"ok"}}
+{"type":"turn.completed","usage":{"input_tokens":23134,"cached_input_tokens":7040,...}}
+```
+
+[形式を選ぶときの注意]{.mini-section}
+
+- Codex には Claude Code の `json` に相当する「終了時に1つの JSON」がない．最終回答だけが欲しい場合はテキスト出力か `-o, --output-last-message <FILE>` を使う
+- Claude Code の `stream-json` は `--verbose` なしだとエラーになる（`When using --print, --output-format=stream-json requires --verbose`）
+- 回答そのものを JSON Schema に沿わせたい場合は，Claude Code は `--json-schema <schema>`，Codex は `--output-schema <FILE>` を使う
+- 実行モデルを出力から確かめられるかどうかも形式によって異なる
+
+
+## 3. モデルの指定方法と確認方法
+
+### Claude Code
+
+[指定方法]{.mini-section}
+
+`claude --help` の `--model` の説明は次のとおりです．
+
+```zsh
+% claude --help | grep -A3 -- '--model'
+  --model <model>   Model for the current session. Use an
+                    alias for the latest model (e.g.
+                    'fable', 'opus', or 'sonnet') or a
+                    model's full name.
+```
+
+モデルはエイリアスとフルネームのどちらでも指定できます．
+
+:::: {.no-border-top-table}
+
+| 指定方法 | 例 | 挙動 |
+|---|---|---|
+| エイリアス | `opus`, `sonnet`, `fable` | そのファミリーの最新モデルに解決される |
+| フルネーム | `claude-opus-5-5` | 指定したモデルに固定される |
+: {tbl-colwidths="[20,30,50]"}
+
+::::
+
+```zsh
+# 最新の Sonnet で実行する
+% claude -p --model sonnet "..."
+
+# バージョンを固定して実行する
+% claude -p --model claude-sonnet-5-5 "..."
+```
+
+`--model` を省略した場合は，`~/.claude/settings.json` の `model` が使われます．
+
+```zsh
+% grep '"model"' ~/.claude/settings.json
+  "model": "opus",
+```
+
+[確認方法]{.mini-section}
+
+実際に使われたモデルは，`stream-json` の最初に出力される `init` イベントの `model` で確認できます．
+`--output-format=stream-json` を `-p` と組み合わせるときは `--verbose` も必要です．
+
+```zsh
+% claude -p --model sonnet --output-format stream-json --verbose "reply with: ok" \
+    | jq -r 'select(.type=="system" and .subtype=="init") | .model'
+claude-sonnet-5-5
+```
+
+エイリアス `sonnet` がフルネーム `claude-sonnet-5-5` に解決されていることがわかります．
+
+### Codex
+
+[指定方法]{.mini-section}
+
+`-m, --model` でモデルの**スラッグ**を指定します．Claude Code のような「最新モデルへのエイリアス」はありません．
+
+```zsh
+% codex exec -m gpt-6.2-sol "..."
+
+# -c で config.toml の値を上書きしても同じ
+% codex exec -c model="gpt-6.2-sol" "..."
+```
+
+`-m` を省略した場合は，`~/.codex/config.toml` の `model` が使われます．
+
+```zsh
+% grep -E '^model' ~/.codex/config.toml
+model = "gpt-6-astra"
+model_reasoning_effort = "high"
+```
+
+指定できるスラッグは `codex debug models` で確認できます．
+このコマンドはモデルカタログを JSON で出力するので，`jq` でスラッグだけ取り出します．
+
+```zsh
+% codex debug models | jq -r '.models[] | select(.visibility=="list") | .slug'
+gpt-6.2-sol
+gpt-6.2-astra
+gpt-6.1-terra
+gpt-6.1-sol
+gpt-6-astra
+gpt-6-sol
+gpt-6-luna
+gpt-5.6-luna
+```
+
+- `visibility == "list"`: モデルピッカーに表示されるモデル
+- `visibility == "hide"`: ピッカーには出ない内部用・旧モデル
+
+[確認方法]{.mini-section}
+
+`codex exec` をテキスト出力で実行すると，実行設定のヘッダーが**標準エラー出力**に書き出されます．
+ここに `model` と `reasoning effort` が含まれます．
+
+```zsh
+% codex exec "reply with: ok" < /dev/null 2>&1 >/dev/null | grep -E '^(model|reasoning effort):'
+model: gpt-6-astra
+reasoning effort: high
+```
+
+標準出力にはエージェントの回答（`ok`）だけが出るので，回答をパイプで後続に渡してもヘッダーは混ざりません．
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: REPL（Read-Eval-Print Loop）
+    description: |
+      ユーザーの入力を読み取り（Read），評価・実行し（Eval），結果を表示する（Print）という処理を繰り返す（Loop）対話型の実行環境．`python` や `node` を引数なしで起動したときの対話シェルが典型例．Claude Code や Codex を引数なしで起動したときの対話 UI も，プロンプトを受け取ってエージェントが処理し，結果を表示して次の入力を待つという点で REPL にあたる．headless mode（`claude -p` / `codex exec`）は，この REPL を起動せずに1回の入力を処理して終了する．
+```
+
+:::
+
+## Appendix: モデルの早見表
+
+::: {.callout-note}
+## 料金について
+
+- 料金は API 従量課金の公表価格（標準料金，1M tokens あたり，2026-12-07 時点）
+- サブスクリプション（Claude の Pro / Max，ChatGPT のプラン）経由で使う場合はトークン単価では課金されず，プランの利用枠を消費する．モデル間の相対的な重さの目安として読む
+
+:::
+
+### Claude Code
+
+:::: {.no-border-top-table}
+
+| エイリアス | 解決先（最新版） | Context | 入力 | 出力 | 使い分けの目安 |
+|---|---|---|---|---|---|
+| `fable` | `claude-fable-5-2` | 1M | $8 | $40 | 最難関の設計・推論，長時間の自律タスク．1ターンに数分かかることもある |
+| `opus` | `claude-opus-5-5` | 1M | $4 | $20 | 迷ったらこれ．設計を伴う実装，大きめのリファクタリング，込み入ったデバッグ |
+| `sonnet` | `claude-sonnet-5-5` | 1M | $2 | $10 | 日常のコーディング．速度とコストのバランスがよい |
+| `haiku` | `claude-haiku-5-5` | 1M | $0.10 | $0.50 | 分類・要約・定型処理．headless でループを大量に回す処理 |
+: {tbl-colwidths="[11,21,8,8,8,44]"}
+
+::::
+
+### Codex
+
+:::: {.no-border-top-table}
+
+| スラッグ | 位置づけ | Context | 入力 | 出力 | 使い分けの目安 |
+|---|---|---|---|---|---|
+| `gpt-6.2-astra` | 最上位 | 272K | $8 | $40 | 複雑なコーディング，専門的な作業 |
+| `gpt-6.2-sol` | 標準 | 500K | $2 | $10 | 日常のコーディング．まず試すならこれ |
+| `gpt-6.1-terra` | 効率重視 | 500K | $1 | $5 | 画像の理解や computer use を伴うタスク |
+| `gpt-6-luna` | 軽量 | 272K | $0.10 | $0.50 | 簡単なタスク，大量処理 |
+: {tbl-colwidths="[17,11,8,8,8,48]"}
+
+::::
+
+## References
+
+- [Anthropic Pricing](https://platform.claude.com/docs/en/about-claude/pricing)：Claude 各モデルの API 料金（Appendix の Claude Code の表）
+- [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing)：GPT 各モデルの API 料金（Appendix の Codex の表）
+- [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview)：Claude 各モデルの context window と最大出力トークン数

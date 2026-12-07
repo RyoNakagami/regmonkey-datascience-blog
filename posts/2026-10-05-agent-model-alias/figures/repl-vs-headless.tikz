@@ -1,0 +1,66 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, minimum width=3.0cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, minimum height=1.1cm, minimum width=2.6cm, inner sep=5pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---------- 上段：REPL（対話モード） ----------
+  \node[ext] (u) at (0,0) {ユーザー};
+  \node[block] (r1) at (4.3,0) {プロンプトを\\TUI で入力};
+  \node[block] (e1) at (8.3,0) {エージェントが\\処理};
+  \node[block] (p1) at (12.3,0) {結果を\\TUI に表示};
+  \node[note, anchor=west] (n1) at (14.4,0) {ユーザーが\\閉じるまで続く};
+
+  \draw[wire] (u) -- (r1);
+  \draw[wire] (r1) -- (e1);
+  \draw[wire] (e1) -- (p1);
+  \draw[wire] (p1.south) -- ++(0,-0.6) -| (r1.south)
+    node[pos=0.25, below, sig] {\textcolor{azureblue}{\textbf{Loop}}：次の入力を待つ};
+
+  % ---------- 下段：headless mode ----------
+  \node[ext] (s) at (0,-4.6) {スクリプト\\CI / バッチ};
+  \node[block] (r2) at (4.3,-4.6) {引数・stdin で\\一度に渡す};
+  \node[block] (e2) at (8.3,-4.6) {エージェントが\\処理};
+  \node[block] (p2) at (12.3,-4.6) {結果を\\stdout に書き出す};
+  \node[accent, minimum width=2.0cm] (x) at (16.0,-4.6) {終了};
+
+  \draw[wire] (s) -- (r2);
+  \draw[wire] (r2) -- (e2);
+  \draw[wire] (e2) -- (p2);
+  \draw[wire] (p2) -- (x);
+  \node[note, below=3mm of p2] {テキスト / JSON};
+
+  % ---------- Step ラベル（両段で列を揃える） ----------
+  \foreach \n/\t in {r1/Read, e1/Eval, p1/Print, r2/Read, e2/Eval, p2/Print} {
+    \node[step, above=2mm of \n] {\t};
+  }
+
+  % ---------- ゾーン ----------
+  \coordinate (zr) at (17.2,0);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(u)(p1)(n1)(zr)([yshift=6mm]r1.north)([yshift=-12mm]r1.south)] (zrepl) {};
+    \node[zone, fit=(s)(x)(zr |- x)([yshift=6mm]r2.north)([yshift=-9mm]p2.south)] (zhl) {};
+  \end{scope}
+  \node[zlabel] at (zrepl.north west) {REPL（対話モード）：\texttt{claude} / \texttt{codex}};
+  \node[zlabel] at (zhl.north west) {headless mode：\texttt{claude -p} / \texttt{codex exec}};
+\end{tikzpicture}

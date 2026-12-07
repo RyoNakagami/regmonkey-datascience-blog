@@ -1,0 +1,62 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, minimum width=3.4cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, minimum height=1.1cm, minimum width=3.4cm, inner sep=5pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---------- 上段：入力の渡し方（共通） ----------
+  \node[ext] (arg) at (0,0.9) {引数のプロンプト\\\texttt{"<prompt>"}};
+  \node[ext] (in)  at (0,-0.9) {標準入力\\（パイプ / リダイレクト）};
+  \node[block, minimum width=4.2cm] (m) at (6.0,0) {プロンプト ＋ stdin の内容\\をまとめて読む};
+  \node[accent] (ag) at (11.2,0) {エージェント};
+
+  \coordinate (j) at (3.0,0);
+  \draw[draw=navy] (arg.east) -| (j);
+  \draw[draw=navy] (in.east) -| (j);
+  \node[dot] at (j) {};
+  \draw[wire] (j) -- (m.west);
+  \draw[wire] (m) -- (ag);
+  \node[note, below=3mm of m] {Codex は stdin を \texttt{<stdin>} ブロックとして追記\\引数を省略すると stdin だけがプロンプトになる};
+
+  % ---------- 下段：stdin に何も流れてこないとき ----------
+  \node[block, fill=white] (c1) at (0,-4.4) {\texttt{claude -p}};
+  \node[block, minimum width=4.2cm] (c2) at (6.0,-4.4) {3秒待って続行\\（警告を表示）};
+  \node[block, fill=white] (x1) at (0,-6.0) {\texttt{codex exec}};
+  \node[ng, minimum width=4.2cm] (x2) at (6.0,-6.0) {EOF まで待ち続ける\\（処理が始まらない）};
+  \node[accent] (fix) at (11.2,-5.2) {対策：\texttt{< /dev/null}};
+
+  \draw[wire] (c1) -- (c2);
+  \draw[wire] (x1) -- (x2);
+  \draw[wire] (c2.east) -| ($(fix.north)+(-0.6,0)$);
+  \draw[wire] (x2.east) -| ($(fix.south)+(-0.6,0)$);
+
+  % ---------- ゾーン ----------
+  \coordinate (zl) at (-1.7,0);
+  \coordinate (zr) at (12.9,0);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(arg)(in)(ag)(zl)(zr)([yshift=-14mm]m.south)] (z1) {};
+    \node[zone, fit=(c1)(x1)(fix)(zl |- c1)(zr |- x1)] (z2) {};
+  \end{scope}
+  \node[zlabel] at (z1.north west) {入力の渡し方（両ツール共通）};
+  \node[zlabel] at (z2.north west) {stdin が端末でないのに何も流れてこないとき};
+\end{tikzpicture}
