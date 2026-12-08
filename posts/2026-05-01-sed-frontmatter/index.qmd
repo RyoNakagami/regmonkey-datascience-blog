@@ -2,8 +2,8 @@
 title: "find + sed でqmd frontmatterを一括置換"
 author: "Ryo Nakagami"
 date: "2026-05-01"
-date-modified: "2026-05-07"
-categories: [環境構築, shellscript]
+date-modified: "2026-12-08"
+categories: [shellscript]
 listing_category: development
 comments:
   utterances:
@@ -12,10 +12,16 @@ comments:
        issue-term: title
 ---
 
+
+::: {.callout-note}
 ## Goal
 
 - Quartoブログの全記事の frontmatter にある `subtitle` を一括で書き換えたい
 - 本文中に同じ文字列があっても巻き込まないように，**frontmatterブロック内に限定して**置換したい
+
+
+:::
+
 
 ## コマンド
 
@@ -118,6 +124,19 @@ find . -name '*.qmd' -exec sed -i 's|A|B|' {} +
 
 [`sed` 部分]{.mini-section}
 
+::: {#cmd- .custom_command .blog-custom-border}
+### `sed` コマンド
+
+- 入力を1行ずつ読み，スクリプト（置換などの編集命令）を適用して出力するストリームエディタ
+- 処理する入力はファイルか標準入力のどちらか．文字列を引数として直接渡すことはできない
+- スクリプトより後ろの引数は，すべてファイル名と解釈される
+
+```bash
+sed [OPTION]... 'スクリプト' [FILE]...
+```
+
+:::
+
 :::: {.no-border-top-table}
 
 |**部分**|**意味**|
@@ -129,9 +148,6 @@ find . -name '*.qmd' -exec sed -i 's|A|B|' {} +
 ::::
 
 frontmatterの範囲指定がポイントで，本文中に同じ文字列があっても置換されません．
-
-
-## 注意点
 
 ::: {.callout-warning .no-border-top-table collapse="false" icon=false}
 ## 使用時の注意
@@ -156,4 +172,43 @@ find . -type f -name '*.bak' -delete
 
 ```bash
 find . -type f -name '*.bak' -exec rm {} +
+```
+
+
+## Appendix: `sed` コマンドの挙動
+
+[ファイル名と解釈される例]{.mini-section}
+
+```bash
+sed 's/\s/-/g' 'Hello World'
+# sed: can't read Hello World: No such file or directory
+```
+
+[標準入力と複数ファイル]{.mini-section}
+
+ファイルを指定しない場合や，ファイル名に `-` を指定した場合は標準入力を読みます．複数のファイルも指定でき，指定した順に処理されます．
+
+```bash
+sed 's/\s/-/g' a.txt b.txt           # 2つのファイルを順に処理
+echo 'x y' | sed 's/\s/-/g' - a.txt  # 標準入力の次に a.txt を処理
+```
+
+[文字列を渡したいとき]{.mini-section}
+
+手元の文字列を処理したい場合は，ヒアドキュメントやヒアストリングで標準入力として渡します．
+
+```bash
+# ヒアドキュメント: 複数行をまとめて渡せる．'EOF' とクォートすると変数展開されない
+sed 's/\s/-/g' <<'EOF'
+The Myths of Synthetic Control-Recommendations for Practice
+EOF
+
+# ヒアストリング（bash/zsh）: 1行の文字列を渡す
+sed 's/\s/-/g' <<< 'The Myths of Synthetic Control-Recommendations for Practice'
+```
+
+どちらも出力は同じです．
+
+```txt
+The-Myths-of-Synthetic-Control-Recommendations-for-Practice
 ```
