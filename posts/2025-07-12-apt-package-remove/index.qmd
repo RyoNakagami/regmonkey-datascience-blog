@@ -1,0 +1,425 @@
+---
+title: "APTによるパッケージの削除"
+author: "Ryo Nakagami"
+date: "2025-07-12"
+date-modified: "2026-12-08"
+categories: [環境構築, Linux, Ubuntu]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+:::: {.no-border-top-table}
+
+| サブコマンド | 動作 | `apt-get` コマンド | `dpkg` コマンド |
+| ------------ | ---- | ------------------ | --------------- |
+| `remove`     | パッケージ本体を削除．設定ファイルは残る | `apt-get remove pkgname` | `dpkg -r/--remove pkgname` |
+| `purge`      | 設定ファイルも含めて削除．ただし依存関係上不要となったパッケージは残る | `apt-get purge pkgname` | `dpkg -P/--purge pkgname` |
+| `autoremove` | 他のパッケージの依存対象でなくなり，かつ自動でインストールされたパッケージを削除 | `apt-get autoremove` | （対応するコマンドなし） |
+: {tbl-colwidths="[16,40,22,22]"}
+
+::::
+
+- `sudo apt purge --autoremove <pkg>` で，本体・設定ファイル・不要になった依存パッケージをまとめて削除できる
+- どのサブコマンドもホームディレクトリ（`~/.config` など）のファイルには触れない
+- ソースからビルドしたソフトウェアは APT の管理外なので，`make uninstall` や手作業で削除する
+
+:::
+
+
+## 不要になったパッケージ削除
+
+APT でパッケージを削除するサブコマンドは `remove`，`purge`，`autoremove` の3つです．
+
+::: {.callout-note}
+### RULE: `man apt` より
+
+```text
+install, reinstall, remove, purge (apt-get(8))
+       Removing a package removes all packaged data, but leaves usually small
+       (modified) user configuration files behind, in case the remove was an
+       accident. Just issuing an installation request for the accidentally
+       removed package will restore its function as before in that case. On the
+       other hand you can get rid of these leftovers by calling purge even on
+       already removed packages. Note that this does not affect any data or
+       configuration stored in your home directory.
+```
+
+:::
+
+- `remove` は本体を削除し，設定ファイルは「誤って削除したとき用」に残す
+- 残った設定ファイルは，削除済みのパッケージに対しても `purge` を実行すれば消せる
+- `remove` も `purge` もホームディレクトリのデータ・設定には影響しない
+
+![サブコマンドごとの削除範囲](figures/remove-purge-scope.svg){width="100%" fig-align="center"}
+
+- ここでいう「設定ファイル」は，パッケージが `/etc` 以下に配置する設定ファイル（conffile）を指す
+- `~/.config` や `~/.vimrc` のようにユーザーがホームディレクトリに作ったファイルは，どのサブコマンドでも削除されない
+- 完全に消したい場合は手作業で削除
+
+### `apt remove`
+
+`remove` はパッケージのプログラム本体・ライブラリ・ドキュメントを削除し，`/etc` 以下の設定ファイルを残します．
+
+```zsh
+% sudo apt remove nginx
+```
+
+設定ファイルが残っているので，後から `apt install nginx` で入れ直すと，以前の設定のまま復元できます．「一時的に外したいが，設定は取っておきたい」ときに使います．
+
+`remove` したパッケージは，`dpkg -l` で状態が `rc` と表示されます．1文字目が「望ましい状態」，2文字目が「現在の状態」を表します．
+
+:::: {.no-border-top-table}
+
+| 表示 | 意味 |
+| ---- | ---- |
+| `ii` | インストールを要求（i）され，インストール済み（i） |
+| `rc` | 削除を要求（r）され，設定ファイルだけが残っている（c: config-files） |
+: {tbl-colwidths="[15,85]"}
+
+::::
+
+```zsh
+% dpkg -l nginx
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name           Version         Architecture Description
++++-==============-===============-============-==================================
+rc  nginx          1.24.0-2ubuntu7 amd64        small, powerful, scalable web/proxy server
+```
+
+パッケージの状態と各サブコマンドの関係は次のとおりです．
+
+![dpkg から見たパッケージの状態遷移](figures/dpkg-package-state.svg){width="90%" fig-align="center"}
+
+### `apt purge`
+
+`purge` は本体に加えて，`/etc` 以下の設定ファイルも削除します．
+
+```zsh
+% sudo apt purge nginx
+```
+
+`man apt` にあるとおり，すでに `remove` 済み（`rc` 状態）のパッケージに対しても実行できます．`remove` を繰り返して溜まった `rc` 状態のパッケージは，次のようにまとめて片付けられます．
+
+```zsh
+## rc 状態のパッケージを一覧
+% dpkg -l | awk '/^rc/ {print $2}'
+
+## まとめて purge
+% sudo apt purge $(dpkg -l | awk '/^rc/ {print $2}')
+```
+
+::: {.callout-warning}
+
+- `purge` で消えるのは「指定したパッケージ」の設定ファイルだけで，そのパッケージのために入った依存パッケージは残る
+- データベースのように `/var/lib` 以下にデータを持つパッケージでは，`purge` 時にデータも削除されることがある．実行前にバックアップを取る
+
+:::
+
+[`apt remove --purge` と `apt purge` の違い]{.mini-section}
+
+指定したパッケージを削除するだけなら，次の2つの動作は同じです．
+
+```zsh
+% sudo apt remove --purge nginx
+% sudo apt purge nginx
+```
+
+`man apt-get` にも `remove --purge is equivalent to the purge command.` と書かれています．`-s`（シミュレーション）で確かめると，どちらも `Remv`（remove）ではなく `Purg`（purge）と表示されます．
+
+```zsh
+% apt remove -s tree | grep 'tree \['
+Remv tree [2.1.1-2ubuntu3.24.04.2]
+
+% apt remove -s --purge tree | grep 'tree \['
+Purg tree [2.1.1-2ubuntu3.24.04.2]
+
+% apt purge -s tree | grep 'tree \['
+Purg tree [2.1.1-2ubuntu3.24.04.2]
+```
+
+動作が同じなのに2つの書き方があるのは，`purge` と `--purge` が役割の違うものだからです．
+
+![purge サブコマンドと --purge オプションが使える場面](figures/purge-subcommand-vs-option.svg){width="100%" fig-align="center"}
+
+`man apt-get` の `--purge` の説明は `Use purge instead of remove for anything that would be removed.`（削除されるものはすべて，remove ではなく purge で削除する）です．パッケージが削除されるのは `remove` を実行したときだけではありません．
+
+- `autoremove`：孤立パッケージが削除される
+- `install`：パッケージ名の末尾に `-` を付けると，インストールと同時にそのパッケージを削除できる（例：`apt install vim nano-`）
+- `full-upgrade`：衝突するパッケージが削除されることがある
+
+こうした「別の操作のついでに起きる削除」を purge にするには，サブコマンドではなくオプションが必要です．
+
+```zsh
+## 孤立パッケージを設定ファイルごと削除
+% sudo apt autoremove --purge
+
+## vim をインストールしつつ，nano を設定ファイルごと削除
+% sudo apt install --purge vim nano-
+```
+
+### `apt autoremove`
+
+APT は，インストールしたパッケージに次のどちらかの印（マーク）を付けて管理しています．
+
+:::: {.no-border-top-table}
+
+| マーク | 付く条件 | 確認コマンド |
+| ------ | -------- | ------------ |
+| 手動（manual） | ユーザーが `apt install` で明示的に指定した | `apt-mark showmanual` |
+| 自動（auto）   | 他のパッケージの依存関係を満たすために一緒に入った | `apt-mark showauto` |
+: {tbl-colwidths="[18,52,30]"}
+
+::::
+
+`autoremove` は，「自動」マークが付いていて，かつ今はどのパッケージからも依存されていないパッケージ（孤立パッケージ）を削除します．次の図は，`app-a` を `remove` した直後の状態です．
+
+![app-a を削除した後の autoremove 対象](figures/autoremove-orphan.svg){width="90%" fig-align="center"}
+
+- `lib-x`：`app-a` のためだけに入っていたので孤立し，`autoremove` の対象になる
+- `lib-y`：`app-b` がまだ依存しているので残る
+- `lib-z`：誰からも依存されていないが「手動」マークなので残る
+
+::: {.callout-note}
+### autoremoveは安易に使わない
+
+- `autoremove` は依存関係上の参照がなくなったパッケージを一括で削除するため，自分で直接使っているパッケージまで削除されることがある
+- 実行前に `--dry-run`（`--just-print`，`-s` でも同じ）で削除対象を確認する
+
+:::
+
+[Autoremoveの実行結果を事前に確認]{.mini-section}
+
+```zsh
+% apt autoremove --dry-run
+NOTE: This is only a simulation!
+      apt needs root privileges for real execution.
+      Keep also in mind that locking is deactivated,
+      so don't depend on the relevance to the real current situation!
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+The following packages will be REMOVED:
+  libevent-core-2.1-7 libevent-pthreads-2.1-7 libopts25 sntp
+0 upgraded, 0 newly installed, 4 to remove and 67 not upgraded.
+Remv sntp [1:4.2.8p12+dfsg-3ubuntu4.20.04.1]
+Remv libevent-pthreads-2.1-7 [2.1.11-stable-1]
+Remv libevent-core-2.1-7 [2.1.11-stable-1]
+Remv libopts25 [1:5.18.16-3]
+```
+
+削除対象に残しておきたいパッケージがあれば，「手動」マークに変更して対象から外します．
+
+```zsh
+% sudo apt-mark manual sntp
+sntp set to manually installed.
+```
+
+[削除と autoremove を一度に行う]{.mini-section}
+
+`remove` / `purge` に `--autoremove` を付けると，指定パッケージの削除と，それによって孤立したパッケージの削除を一度に行えます．
+
+```zsh
+## 本体を削除し，孤立した依存パッケージも削除（設定ファイルは残る）
+% sudo apt remove --autoremove nginx
+
+## 本体・設定ファイル・孤立した依存パッケージをすべて削除
+% sudo apt purge --autoremove nginx
+```
+
+なお，`autoremove` 単体で削除した孤立パッケージの設定ファイルは残ります．設定ファイルまで消したい場合は `sudo apt autoremove --purge` を使います．
+
+
+## Appendix: Linux アプリケーションソースのダウンロード
+
+APT のリポジトリに無いソフトウェアや，最新版を使いたいソフトウェアは，開発元から直接入手してインストールすることがあります．入手方法は主に次の2つです．
+
+- 開発元が配布する `tar.gz` / `tar.bz2` などのアーカイブをダウンロードし，展開する（ビルド済みバイナリならそのまま使い，ソースコードならコンパイルする）
+- `git clone` でソースコードを取得し，コンパイルする
+
+どちらの方法でも，インストールしたファイルは APT の管理外になります．`apt remove` では削除できないので，アンインストールの方法をインストール時に把握しておくことが大切です．
+
+### tar xvf コマンド経由でのインストール
+
+ビルド済みバイナリがアーカイブで配布されている場合は，展開して配置するだけで使えます．
+
+```zsh
+## ダウンロードして展開
+% wget https://example.com/app-1.0-linux-x86_64.tar.gz
+% tar xvf app-1.0-linux-x86_64.tar.gz
+
+## /opt に配置し，実行ファイルへのリンクを PATH の通った場所に作る
+% sudo mv app-1.0 /opt/
+% sudo ln -s /opt/app-1.0/bin/app /usr/local/bin/app
+```
+
+`tar` の主なオプションは次のとおりです．
+
+:::: {.no-border-top-table}
+
+| オプション | 意味 |
+| ---------- | ---- |
+| `x` | アーカイブを展開する（extract） |
+| `v` | 処理したファイル名を表示する（verbose） |
+| `f` | 対象のアーカイブファイルを指定する（file） |
+| `z` / `j` / `J` | gzip / bzip2 / xz で圧縮されたアーカイブを扱う（GNU tar は展開時に自動判別する） |
+: {tbl-colwidths="[20,80]"}
+
+::::
+
+![ビルド済みバイナリのインストールとアンインストール](figures/tar-binary-install.svg){width="100%" fig-align="center"}
+
+[アンインストールする場合]{.mini-section}
+
+展開したファイルは1つのディレクトリにまとまっているので，作成したリンク（または `PATH` の設定）とディレクトリを削除すれば完了です．
+
+```zsh
+% sudo rm /usr/local/bin/app
+% sudo rm -rf /opt/app-1.0
+```
+
+`~/.bashrc` や `~/.zshrc` で `PATH` を追加した場合は，その行も削除します．
+
+### make コマンド経由でのインストール
+
+ソースコードからビルドする場合は，次の手順が定番です．
+
+```zsh
+## ソースを取得（アーカイブを展開する場合）
+% tar xvf app-1.0.tar.gz
+% cd app-1.0
+
+## git で取得する場合
+% git clone https://github.com/example/app.git
+% cd app
+
+## ビルドとインストール
+% ./configure        # 環境を調べて Makefile を生成
+% make               # コンパイル
+% sudo make install  # /usr/local 以下にコピー
+```
+
+:::: {.no-border-top-table}
+
+| コマンド | 役割 |
+| -------- | ---- |
+| `./configure` | コンパイラやライブラリの有無を調べ，その環境に合った `Makefile` を生成する．`--prefix=` でインストール先を指定できる（既定は `/usr/local`） |
+| `make` | `Makefile` に従ってソースコードをコンパイルする |
+| `make install` | ビルドした実行ファイル・ライブラリ・マニュアルを `prefix` 以下（`/usr/local/bin` など）にコピーする |
+: {tbl-colwidths="[22,78]"}
+
+::::
+
+![ソースからのビルドとアンインストール](figures/make-install.svg){width="100%" fig-align="center"}
+
+[アンインストールする場合]{.mini-section}
+
+`make install` はファイルを複数のディレクトリにコピーするため，`tar` 展開のように1つのディレクトリを消せば済むわけではありません．`Makefile` に `uninstall` ターゲットが用意されていれば，ビルドしたディレクトリで次を実行します．
+
+```zsh
+% cd app-1.0
+% sudo make uninstall
+```
+
+`uninstall` ターゲットも `Makefile` の情報を使うので，ビルドしたディレクトリは削除せずに残しておきます．
+
+`uninstall` ターゲットが無い場合は，インストールされたファイルを調べて手作業で削除します．
+
+```zsh
+## 実際には実行せず，make install が行う操作を表示
+% make -n install
+
+## CMake でビルドした場合は，インストールしたファイルの一覧が残る
+% xargs sudo rm -v < install_manifest.txt
+```
+
+::: {.callout-tip}
+
+- `./configure --prefix=$HOME/.local/app-1.0` のように専用ディレクトリへインストールすると，ディレクトリごと削除するだけでアンインストールできる
+- `checkinstall` を使うと，`make install` の代わりに `.deb` パッケージを作ってインストールできる．以降は `apt remove` で削除できる
+
+:::
+
+
+## Appendix: dnfコマンドとyumコマンドとrpmコマンド
+
+Red Hat 系（RHEL，Fedora，CentOS Stream など）のディストリビューションでは，`.rpm` 形式のパッケージを `rpm` / `yum` / `dnf` で管理します．Debian 系の `dpkg` / `apt` と同じく，低レベルと高レベルの2層に分かれています．
+
+![Debian 系と Red Hat 系のパッケージ管理ツールの対応](figures/rpm-yum-dnf.svg){width="85%" fig-align="center"}
+
+:::: {.no-border-top-table}
+
+| コマンド | レベル | 役割 |
+| -------- | ------ | ---- |
+| `rpm` | 低レベル | `.rpm` ファイル単体のインストール・削除・照会．依存関係は解決しない（`dpkg` に相当） |
+| `yum` | 高レベル | リポジトリから依存関係を解決してインストール．RHEL 7 までの標準 |
+| `dnf` | 高レベル | `yum` の後継．依存解決が高速になり，RHEL 8 / Fedora 22 以降の標準．RHEL 8 以降の `yum` は `dnf` へのリンク |
+: {tbl-colwidths="[15,15,70]"}
+
+::::
+
+[主なコマンドの対応表]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| 操作 | Debian 系 | Red Hat 系 |
+| ---- | --------- | ---------- |
+| パッケージ一覧の更新 | `apt update` | `dnf makecache` |
+| インストール | `apt install <pkg>` | `dnf install <pkg>` |
+| ローカルファイルのインストール | `dpkg -i <file.deb>` | `rpm -ivh <file.rpm>` |
+| 削除 | `apt remove <pkg>` | `dnf remove <pkg>` |
+| 設定ファイルごと削除 | `apt purge <pkg>` | （該当なし） |
+| 孤立パッケージの削除 | `apt autoremove` | `dnf autoremove` |
+| アップグレード | `apt upgrade` | `dnf upgrade` |
+| パッケージ情報の表示 | `apt show <pkg>` | `dnf info <pkg>` |
+| インストールしたファイルの一覧 | `dpkg -L <pkg>` | `rpm -ql <pkg>` |
+| ファイルを含むパッケージの検索 | `dpkg -S <path>` | `rpm -qf <path>` |
+: {tbl-colwidths="[34,33,33]"}
+
+::::
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: 設定ファイル（conffile）
+    description: |
+      パッケージが `/etc` 以下に配置する設定ファイルのうち，dpkg が特別に管理するもの．パッケージの更新時にユーザーの変更を上書きしないよう保護される．`apt remove` では削除されず，`apt purge` で初めて削除される．ホームディレクトリにユーザーが作った設定ファイル（`~/.config` など）はこれに含まれない．
+
+  - def: 手動インストール / 自動インストール（manual / auto）
+    description: |
+      APT がインストール済みパッケージに付ける印．ユーザーが `apt install` で直接指定したパッケージは手動，依存関係を満たすために一緒に入ったパッケージは自動となる．`apt-mark showmanual` / `apt-mark showauto` で確認し，`apt-mark manual` / `apt-mark auto` で変更できる．`autoremove` の削除対象になるのは自動のパッケージだけである．
+
+  - def: 孤立パッケージ（orphan package）
+    description: |
+      自動インストールされたパッケージのうち，どのパッケージからも依存されなくなったもの．依存元のパッケージを削除したときに生まれる．`apt autoremove` で一括削除できる．
+
+  - def: Makefile
+    description: |
+      `make` コマンドが読み込むビルド手順の定義ファイル．どのファイルからどのファイルを作るか（依存関係）と，そのためのコマンドを「ターゲット」ごとに記述する．`install` や `uninstall` もターゲットの1つで，`make install` のように指定して実行する．多くのソフトウェアでは `./configure` が環境に合わせて自動生成する．
+
+  - def: prefix
+    description: |
+      ソースからビルドしたソフトウェアのインストール先の基点となるディレクトリ．`./configure --prefix=/opt/app` のように指定し，実行ファイルは `<prefix>/bin`，ライブラリは `<prefix>/lib` に配置される．既定値は `/usr/local` で，APT が管理する `/usr` とは分けられている．
+```
+
+:::
+
+
+References
+----------
+- [APTによるパッケージ管理](../2025-07-10-apt-package/index.qmd)
+- [Debian Policy Manual: Configuration files](https://www.debian.org/doc/debian-policy/ch-files.html#configuration-files)
+- [DNF Configuration Reference: clean_requirements_on_remove](https://dnf.readthedocs.io/en/latest/conf_ref.html)
