@@ -1,0 +1,62 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=4.2cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    file/.style={block, fill=white},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    wire/.style={->, draw=navy},
+    sub/.style={font=\footnotesize, text=darkgray},
+  ]
+  % ---- NG：sudo echo '...' > FILE ----
+  \node[block] (n1) at (0,0)
+    {\texttt{sudo echo '...'}\\[2pt]{\footnotesize\color{darkgray} root 権限で実行}};
+  \node[block] (n2) at (6.6,0)
+    {リダイレクト \texttt{> FILE}\\[2pt]{\footnotesize\color{darkgray} シェルが一般ユーザー権限で処理}};
+  \node[ng] (n3) at (13.2,0)
+    {\texttt{FILE}（root 所有）\\[2pt]{\color{crimsonred} × Permission denied}};
+  \draw[wire] (n1) -- node[midway, above, sig] {標準出力} (n2);
+  \draw[wire] (n2) -- node[midway, above, sig] {開いて書き込む} (n3);
+  \node[note, below=2mm of n1] (nn1) {root になるのは \texttt{echo} だけ};
+  \node[note, below=2mm of n3] (nn3) {ファイルを開けないため\\\texttt{echo} も実行されない};
+
+  % ---- OK：echo '...' | sudo tee FILE ----
+  \node[block] (o1) at (0,-4.0)
+    {\texttt{echo '...'}\\[2pt]{\footnotesize\color{darkgray} 一般ユーザー権限で実行}};
+  \node[accent] (o2) at (6.6,-4.0)
+    {\texttt{sudo tee FILE}\\[2pt]{\footnotesize\color{darkgray} root 権限で実行}};
+  \node[file] (o3) at (13.2,-4.0)
+    {\texttt{FILE}（root 所有）\\[2pt]{\color{navy} ✓ 書き込み成功}};
+  \draw[wire] (o1) -- node[midway, above, sig] {パイプ \texttt{|}} (o2);
+  \draw[wire] (o2) -- node[midway, above, sig] {開いて書き込む} (o3);
+  \node[note, below=2mm of o2] (no2) {同じ内容を端末にも表示する};
+
+  % ---- 列見出し ----
+  \foreach \n/\s in {n1/文字列を出力する, n2/FILE を開く主体, n3/書き込み先} {
+    \node[step, above=2mm of \n] (s-\n) {\s};
+  }
+
+  % ---- ゾーン ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(s-n1)(n1)(n3)(nn1)(nn3)] (zng) {};
+    \node[zone, fit=(o1)(o3)(no2)] (zok) {};
+  \end{scope}
+  \node[zlabel] at ([xshift=4pt]zng.north west) {NG：\texttt{sudo echo '...' > FILE}};
+  \node[zlabel] at ([xshift=4pt]zok.north west) {OK：\texttt{echo '...' | sudo tee FILE}};
+\end{tikzpicture}

@@ -4,7 +4,6 @@ author: "Ryo Nakagami"
 date: "2025-07-10"
 date-modified: "2026-10-28"
 categories: [環境構築, Linux]
-listing_category: development
 comments:
   utterances:
        repo: RyoNakagami/regmonkey-datascience-blog
@@ -12,18 +11,20 @@ comments:
        issue-term: title
 ---
 
-::: {.callout}
+::: {.callout-note}
+### TL;DRs
 
-この記事は [Ryo's Tech Blog > Linux環境構築基礎知識：パッケージマネジャーの導入](https://ryonakagami.github.io/2020/12/20/packages-manager-apt-command/) の修正版です．
+- この記事は [Ryo's Tech Blog > Linux環境構築基礎知識：パッケージマネジャーの導入](https://ryonakagami.github.io/2020/12/20/packages-manager-apt-command/) の修正版
 
 :::
 
 ## パッケージとは？
 
 ::: {#def- .custom_problem .blog-custom-border}
-[Package]{.def-title}
+### Package
 
-Linuxでは「パッケージ」という単位でソフトウェアを管理する．パッケージとは，インストールに必要なファイル（バイナリ・ライブラリ・設定ファイル・ドキュメント・メタ情報）を一つにまとめたアーカイブのこと．
+- Linuxでは「パッケージ」という単位でソフトウェアを管理する
+- パッケージとは，インストールに必要なファイル（バイナリ・ライブラリ・設定ファイル・ドキュメント・メタ情報）を一つにまとめたアーカイブのこと．
 
 :::
 
@@ -73,7 +74,7 @@ namespace Package {
 
 [Debian形式パッケージの構成要素]{.mini-section}
 
-`.deb` パッケージはアーカイブとして `ar` コマンドで展開可能であり，Ubuntu用の Zoom パッケージを例にとると以下４ファイルから構成されます．
+`.deb` パッケージはアーカイブとして `ar` コマンドで展開可能で，Ubuntu用の Zoom パッケージを例にとると以下４ファイルから構成されます．
 
 ```zsh
 % ar t zoom_amd64.deb
@@ -95,12 +96,69 @@ _gpgbuilder
 
 ::::
 
-::: {.callout-tip}
+::: {.callout-note}
 
 - Debian形式パッケージは `ar`, `tar`, `xz` といった古典的UNIXコマンドだけで展開できるよう設計されています
 - `dpkg` や `apt` を誤って削除してしまっても，パッケージ自体の展開は可能
 
+```bash
+# ar で取り出してから tar で data.tar.xz を展開
+ar x zoom_amd64.deb
+mkdir -p ./zoom-root
+tar xvf data.tar.xz -C ./zoom-root
+
+# dpkg でインストール（展開＋スクリプト実行＋パッケージDBへの登録）
+sudo dpkg -i zoom_amd64.deb
+
+# apt-get なら依存パッケージも解決してインストール（./ を付けてローカルファイルと明示）
+sudo apt-get install ./zoom_amd64.deb
+```
+
 :::
+
+### パッケージファイルの形式
+
+::: {#def- .custom_problem .blog-custom-border}
+### パッケージファイルの形式
+
+- パッケージ形式はRPM形式，Debian形式で異なる
+- どちらもアーキテクチャを表す文字列が含まれる場合が多い
+
+:::
+
+[RPM形式]{.mini-section}
+
+RPM形式のファイル名は `<パッケージ名>-<バージョン番号>-<リリース番号>.<アーキテクチャ>.rpm` という構成になっています．`bash-5.1.8-9.el9.x86_64.rpm` を例にとると以下のとおりです．
+
+:::: {.no-border-top-table}
+
+| フィールド     | 例        | 説明                                                         |
+| --------- | -------- | ---------------------------------------------------------- |
+| パッケージ名    | `bash`   | ソフトウェアの名前                                                  |
+| バージョン番号   | `5.1.8`  | 開発元（アップストリーム）が付けたソフトウェアのバージョン                              |
+| リリース番号    | `9.el9`  | ディストリビューション側でのパッケージ作成回数．`el9` は RHEL 9 系向けであることを示す       |
+| アーキテクチャ   | `x86_64` | 対象CPUアーキテクチャ．CPUに依存しないものは `noarch`，ソースパッケージは `src`      |
+| 拡張子       | `.rpm`   | RPM形式であることを示す                                              |
+: {tbl-colwidths="[18,16,66]"}
+
+::::
+
+[Debian形式]{.mini-section}
+
+Debian形式のファイル名は `<パッケージ名>_<バージョン番号>-<リビジョン>_<アーキテクチャ>.deb` という構成になっています．区切り文字に `_` を使う点がRPM形式と異なります．`bash_5.1-6ubuntu1_amd64.deb` を例にとると以下のとおりです．
+
+:::: {.no-border-top-table}
+
+| フィールド     | 例          | 説明                                                       |
+| --------- | ---------- | -------------------------------------------------------- |
+| パッケージ名    | `bash`     | ソフトウェアの名前                                                |
+| バージョン番号   | `5.1`      | 開発元（アップストリーム）が付けたソフトウェアのバージョン                            |
+| リビジョン     | `6ubuntu1` | ディストリビューション側でのパッケージ作成回数．`ubuntu1` は Ubuntu 独自の修正版であることを示す |
+| アーキテクチャ   | `amd64`    | 対象CPUアーキテクチャ．CPUに依存しないものは `all`                          |
+| 拡張子       | `.deb`     | Debian形式であることを示す                                         |
+: {tbl-colwidths="[18,16,66]"}
+
+::::
 
 
 ## パッケージマネジャーとは？
@@ -187,7 +245,7 @@ build --> install
 ### 依存関係
 
 ::: {#def- .custom_problem .blog-custom-border}
-[依存関係 (Dependencies)]{.def-title}
+### 依存関係 (Dependencies)
 
 あるアプリケーション $A$ のコマンドを実行するために，別のアプリケーション $B$ のファイルが必要となるとき，$A$ は $B$ に依存しているという．
 
@@ -469,11 +527,13 @@ vim: /usr/bin/vim.basic
 
 ## リポジトリの設定
 
-::: {.callout}
+::: {#exr- .custom_problem .blog-custom-border}
+<br>
 
-`apt update` で最新のパッケージ情報を取得し `apt install` でインストールできるが，パッケージの保管場所（リポジトリ）の情報はどこで管理されているか？
+`apt update` で最新のパッケージ情報を取得し `apt install` でインストールできるが，パッケージの保管場所（リポジトリ）の情報はどこで管理されているか？ 
 
 :::
+
 
 Debian系では，リポジトリ情報は以下の２箇所で管理されています．
 
@@ -486,6 +546,53 @@ Debian系では，リポジトリ情報は以下の２箇所で管理されて�
 : {tbl-colwidths="[42,58]"}
 
 ::::
+
+`apt-get update` は `sources.list` に記載されたリポジトリからパッケージ一覧を取得して `/var/lib/apt/lists/` に保存します．`apt-get install` はこの一覧を参照して依存関係を解決し，リポジトリから取得した `.deb` を `dpkg` に渡してインストールします．
+
+![`sources.list` を起点とした `apt-get update` と `apt-get install` の流れ](figures/apt-get-flow.svg){width="100%" fig-align="center"}
+
+::: {#exm- .custom_problem }
+### `/etc/apt/sources.list.d` にはどんなものがどのように入るのか？
+
+サードパーティ製ソフトウェアのインストール手順では，次のように `/etc/apt/sources.list.d/` へリポジトリごとにファイルを作るコマンドがよく登場します．
+以下は Claude Desktop のリポジトリを追加する例です．
+
+```bash
+echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" \
+  | sudo tee /etc/apt/sources.list.d/claude-desktop.list
+```
+
+`claude-desktop.list` に書き込まれる１行は，次の要素で構成されています．
+
+:::: {.no-border-top-table}
+
+| 要素 | 意味 |
+| --- | --- |
+| `deb` | バイナリパッケージを取得する |
+| `arch=amd64,arm64` | 取得対象のアーキテクチャを限定する |
+| `signed-by=<鍵ファイル>` | このリポジトリの署名検証に使う公開鍵を指定する |
+| `https://downloads.claude.ai/...` | パッケージの取得先URI |
+| `stable` | suite．Ubuntuのコードネーム（`noble` など）ではなく，配布元が決めた名前 |
+| `main` | component |
+: {tbl-colwidths="[35,65]"}
+
+::::
+
+リポジトリを削除するときは，`sources.list.d` のファイルと鍵ファイルを削除してから `sudo apt update` を実行します．
+
+::: {.callout-warning}
+### サードパーティリポジトリを追加する前に
+
+- リポジトリを追加すると，その配布元のパッケージが root 権限でインストール・更新されるようになります（パッケージに含まれるスクリプトも root で実行されます）
+- 信頼できる配布元のリポジトリだけを追加します
+
+:::
+
+:::
+***
+
+
+
 
 ### `sources.list` のフォーマット
 
@@ -565,6 +672,54 @@ deb http://jp.archive.ubuntu.com/ubuntu/ jammy main restricted
 - `http://jp.archive.ubuntu.com/ubuntu/` から `deb` パッケージを取得
 - Ubuntuディストリビューションは `jammy` (22.04 LTS)
 - 取得対象のコンポーネントは `main` と `restricted`
+
+## Appendix: `dpkg` コマンドのみでできること
+
+`apt` / `apt-get` はリポジトリからの取得と依存関係の解決を担うツールであり，インストール済みファイルの管理は `dpkg` の役割です．そのため `dpkg -S` や `dpkg -L` (`--listfiles`) に相当するサブコマンドは `apt` / `apt-get` にはありません．以下は `dpkg` でしか実行できない主な操作です．
+
+:::: {.no-border-top-table}
+
+| コマンド                                  | できること                                                    |
+| ------------------------------------- | -------------------------------------------------------- |
+| `dpkg -L/--listfiles <package>`                   | インストール済みパッケージが配置したファイルの一覧を表示                             |
+| `dpkg -S/--search <path>`                      | 指定したファイルを提供しているインストール済みパッケージを検索（パターン指定も可）               |
+| `dpkg -c/--contents <file.deb>`                  | `.deb` ファイルに含まれるファイルの一覧をインストールせずに表示                       |
+
+::::
+
+::: {.callout-note}
+### 未インストールのパッケージを対象にファイル検索したい場合
+
+`dpkg -S` / `dpkg -L` が対象にするのはインストール済みパッケージだけです．リポジトリ上の未インストールのパッケージを対象にする場合は，別パッケージの `apt-file` を使います．
+
+```bash
+sudo apt install apt-file
+sudo apt-file update          # リポジトリの Contents インデックスを取得
+
+apt-file search /usr/bin/vim  # dpkg -S に相当
+apt-file list vim             # dpkg -L に相当
+```
+
+:::
+
+
+
+## Appendix: `sudo tee FILE` vs `sudo echo '...' > FILE`
+
+- `sudo echo "..." > /etc/apt/sources.list.d/claude-desktop.list` と書くと，リダイレクト `>` を処理するのは一般ユーザー権限のシェルなので `Permission denied` になる
+- 書き込みにあたってroot権限が必要な場合は，ファイルへの書き込みを担う `tee` のほうを `sudo` で実行
+- `tee` は書き込んだ内容を標準出力にも表示するので，表示が不要なら末尾に `> /dev/null` を付けること
+
+![`sudo echo '...' > FILE` と `echo '...' | sudo tee FILE` で FILE を開く主体の権限が異なる](figures/sudo-tee-vs-redirect.svg){width="100%" fig-align="center"}
+
+違いは「FILE を開くのは誰か」です．`sudo echo '...' > FILE` では `sudo` の対象は `echo` だけで，`> FILE` は `sudo` を起動する前のシェルが一般ユーザー権限で処理します．シェルが FILE を開けないため，`echo` は実行されずに終わります．一方，`echo '...' | sudo tee FILE` では FILE を開くのが `sudo` で起動した `tee` なので，root 権限で書き込めます．
+
+```zsh
+% sudo echo "test" > /etc/sudo-tee-test.txt
+zsh: permission denied: /etc/sudo-tee-test.txt
+
+% echo "test" | sudo tee /etc/sudo-tee-test.txt > /dev/null
+```
 
 
 References

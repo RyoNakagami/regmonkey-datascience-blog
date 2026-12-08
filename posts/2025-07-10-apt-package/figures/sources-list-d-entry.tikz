@@ -1,0 +1,65 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    file/.style={block, fill=white},
+    part/.style={block, font=\footnotesize, minimum height=1.6cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- 上段：コマンドの流れ ----
+  \node[block, minimum width=4.6cm] (echo) at (0,0)
+    {\texttt{echo "deb [...] ... main"}\\[2pt]{\footnotesize\color{darkgray} 1行の文字列を標準出力へ}};
+  \node[accent, minimum width=4.0cm, right=2.4cm of echo] (tee)
+    {\texttt{sudo tee <file>}\\[2pt]{\footnotesize\color{darkgray} root 権限でファイルに書き込む}};
+  \node[file, minimum width=4.6cm, right=2.4cm of tee] (list)
+    {\texttt{/etc/apt/sources.list.d/}\\\texttt{claude-desktop.list}};
+
+  \draw[wire] (echo) -- node[midway, above, sig] {パイプ \texttt{|}} (tee);
+  \draw[wire] (tee) -- node[midway, above, sig] {書き込み} (list);
+  \draw[->, draw=darkgray, dashed] (tee.south) -- ++(0,-0.7)
+    node[below, note] {同じ内容を端末にも表示\\（不要なら \texttt{> /dev/null}）};
+
+  % ---- 下段：書き込まれる1行の内訳 ----
+  \node[part, minimum width=1.6cm] (p1) at (-1.2,-5.0) {\texttt{deb}};
+  \node[part, right=0.45cm of p1] (p2)
+    {\texttt{[arch=amd64,arm64}\\\texttt{signed-by=/usr/share/keyrings/}\\\texttt{claude-desktop-archive-keyring.asc]}};
+  \node[part, right=0.45cm of p2] (p3)
+    {\texttt{https://downloads.claude.ai/}\\\texttt{claude-desktop/apt/stable}};
+  \node[part, minimum width=1.8cm, right=0.45cm of p3] (p4) {\texttt{stable}};
+  \node[part, minimum width=1.6cm, right=0.45cm of p4] (p5) {\texttt{main}};
+
+  \foreach \n/\s/\t in {
+      p1/種類/バイナリ\\パッケージ,
+      p2/オプション/対象アーキテクチャと\\署名検証に使う公開鍵,
+      p3/取得先 URI/パッケージの\\ダウンロード元,
+      p4/suite/配布元が決めた\\チャネル名,
+      p5/component/パッケージの\\区分} {
+    \node[step, above=2mm of \n] (s-\n) {\s};
+    \node[note, below=2mm of \n] (t-\n) {\t};
+  }
+
+  \begin{scope}[on background layer]
+    \node[zone, fit=(s-p1)(t-p2)(s-p5)(t-p5)(p1)(p5)] (zline) {};
+  \end{scope}
+  \node[zlabel] at ([xshift=4pt]zline.north west) {書き込まれる1行の内訳};
+
+  \draw[->, draw=darkgray, dashed] (list.south) -- (list.south |- zline.north)
+    node[pos=0.5, right, sig] {ファイルの中身};
+\end{tikzpicture}
