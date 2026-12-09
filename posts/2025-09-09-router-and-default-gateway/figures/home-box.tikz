@@ -1,0 +1,67 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    port/.style={draw=navy, fill=white, font=\footnotesize, minimum width=0.9cm,
+                 minimum height=0.6cm, inner sep=2pt},
+    cloudish/.style={draw=navy, fill=white, ellipse, align=center, inner sep=3pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    box/.style={draw=navy, dashed, fill=none, rounded corners=8pt, inner sep=12pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    boxlabel/.style={font=\footnotesize\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue, align=center},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={draw=navy, rounded corners=4pt},
+  ]
+  % ---- devices ----
+  \node[block, minimum width=3.2cm, minimum height=0.9cm] (pc)  at (0, 1.7)  {PC（有線）};
+  \node[block, minimum width=3.2cm, minimum height=0.9cm] (prn) at (0, 0.5)  {プリンタ（有線）};
+  \node[block, minimum width=3.2cm, minimum height=0.9cm] (sp)  at (0,-1.6)  {スマホ・ノートPC};
+
+  % ---- inside the box ----
+  \node[block, minimum width=3.4cm, minimum height=2.0cm] (sw) at (5.0, 1.1)
+    {スイッチ部\\{\footnotesize LANポート×4}\\{\footnotesize （昔の「ハブ」）}};
+  \node[block, minimum width=3.4cm] (ap) at (5.0,-1.6) {無線LAN\\アクセスポイント部};
+  \node[accent, minimum width=2.4cm] (rt) at (10.4, 0) {ルーター部\\{\footnotesize NAPT／DHCP}};
+  \node[port, anchor=east] (lanp) at (rt.west) {LAN};
+  \node[port, anchor=west] (wanp) at (rt.east) {WAN};
+  \node[note, anchor=north] at ($(lanp.south)+(0,-0.05)$) {192.168.1.1};
+  \node[note] (inner) at (10.2,-1.75) {LAN内の通信はスイッチ部で折り返し，\\ルーター部は通らない};
+
+  \node[step, anchor=south] (gw) at ($(lanp.north)+(0,0.8)$) {デフォルトゲートウェイ\\（＝箱のLAN側IP）};
+  \draw[->, draw=azureblue] (gw.south) -- (lanp.north);
+
+  \begin{scope}[on background layer]
+    \node[box, fit=(sw)(ap)(wanp)(inner)(gw)($(sw.north)+(0,0.45)$)] (bb) {};
+  \end{scope}
+  \node[boxlabel, anchor=north] at ($(bb.north)+(0,-0.08)$) {ブロードバンドルーター（1台の箱）};
+
+  % ---- links ----
+  \draw[wire] (pc.east)  -- (sw.west |- pc.east);
+  \draw[wire] (prn.east) -- (sw.west |- prn.east);
+  \draw[wire, densely dashed] (sp.east) -- node[sig, above] {Wi-Fi} (ap.west);
+  \draw[wire] (sw.east) -| (7.6,0) |- (ap.east);
+  \draw[wire] (7.6,0) -- (lanp.west);
+  \node[dot] at (7.6,0) {};
+
+  % ---- upstream ----
+  \node[block] (onu) at (15.4, 0) {ONU};
+  \node[note, anchor=north] at ($(onu.south)+(0,-0.05)$) {光回線の終端装置};
+  \node[cloudish] (net) at (19.0, 0) {プロバイダ網・\\インターネット};
+  \draw[wire] (wanp.east) -- (onu.west);
+  \draw[wire] (onu.east) -- (net.west);
+\end{tikzpicture}

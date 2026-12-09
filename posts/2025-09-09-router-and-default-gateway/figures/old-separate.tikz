@@ -1,0 +1,68 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    port/.style={draw=navy, fill=white, font=\footnotesize, minimum width=0.9cm,
+                 minimum height=0.6cm, inner sep=2pt},
+    cloudish/.style={draw=navy, fill=white, ellipse, align=center, inner sep=3pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    box/.style={draw=navy, dashed, fill=none, rounded corners=8pt, inner sep=12pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    boxlabel/.style={font=\footnotesize\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue, align=center},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={draw=navy, rounded corners=4pt},
+  ]
+  % ---- LAN hosts ----
+  \node[block, minimum width=4.6cm] (h1) at (0, 1.6)  {Linux マシン\\{\footnotesize DNS／DHCP／メール（.10）}};
+  \node[block, minimum width=4.6cm] (h2) at (0, 0)    {Windows マシン\\{\footnotesize Web／ファイル／プリンタ（.20）}};
+  \node[block, minimum width=4.6cm] (h3) at (0,-1.6)  {Windows クライアント ×3\\{\footnotesize .101〜.103}};
+  \node[block, minimum width=1.2cm, minimum height=4.3cm] (hub) at (3.9, 0) {ハブ};
+  \foreach \h in {h1,h2,h3} { \draw[wire] (\h.east) -- (hub.west |- \h.east); }
+
+  \begin{scope}[on background layer]
+    \node[zone, fit=(h1)(h3)(hub)] (lan) {};
+  \end{scope}
+  \node[zlabel] at (lan.north) {社内LAN（192.168.1.0/24）};
+
+  % ---- router ----
+  \node[block, minimum width=2.4cm] (rt) at (7.6, 0) {ルーター};
+  \node[port, anchor=east] (lanp) at (rt.west) {LAN};
+  \node[port, anchor=west] (wanp) at (rt.east) {WAN};
+  \node[note, anchor=north] at ($(lanp.south)+(0,-0.05)$) {192.168.1.1};
+  \node[note, anchor=north] at ($(wanp.south)+(0,-0.05)$) {203.0.113.5};
+  \draw[wire] (hub.east |- lanp.west) -- (lanp.west);
+
+  % ---- upstream ----
+  \node[block] (isp) at (12.6, 0) {プロバイダの\\ルーター};
+  \node[note, anchor=north] at ($(isp.south)+(0,-0.05)$) {203.0.113.1};
+  \node[cloudish] (net) at (16.2, 0) {インターネット};
+  \draw[wire] (wanp.east) -- node[sig, above] {回線} (isp.west);
+  \draw[wire] (isp.east) -- (net.west);
+
+  % ---- default gateways ----
+  \node[step, anchor=south] (g1) at ($(lanp.north)+(0,1.3)$) {LAN内ホストの\\デフォルトゲートウェイ};
+  \draw[->, draw=azureblue] (g1.south) -- (lanp.north);
+  \node[step, anchor=south] (g2) at ($(isp.north)+(0,1.05)$) {ルーター自身の\\デフォルトゲートウェイ};
+  \draw[->, draw=azureblue] (g2.south) -- (isp.north);
+
+  % ---- settings ----
+  \node[note, anchor=north] at ($(lan.south)+(0,-0.2)$)
+    {各ホストの設定：\texttt{default via 192.168.1.1}（DHCPサーバーが配布）\\LAN内どうしの通信はハブで完結し，GWは使わない};
+  \node[note, anchor=north] at ($(rt.south)+(0,-1.0)$)
+    {ルーターの設定：\\\texttt{default via 203.0.113.1}};
+\end{tikzpicture}
