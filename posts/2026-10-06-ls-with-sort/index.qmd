@@ -1,0 +1,176 @@
+---
+title: "ls でディレクトリを更新日時順に並べる"
+author: "Ryo Nakagami"
+date: "2026-10-06"
+date-modified: "2026-12-10"
+categories: [shell, Linux]
+listing_category: development
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+`sandbox/` 配下にある複数のディレクトリを，最近触ったものから順に確認するためのコマンドは以下
+
+```bash
+ls -lt sandbox     # 新しい順
+ls -ltr sandbox    # 古い順（最新が一番下）
+
+# 日付の表示を YYYY-MM-DD HH:MM に
+ls -lt --time-style=long-iso sandbox
+```
+
+:::
+
+## `ls` のオプション
+
+:::: {.no-border-top-table}
+
+| オプション | man の記述 | 意味 |
+|---|---|---|
+| `-l` | use a long listing format | パーミッション，所有者，サイズ，日時などを含む長い形式で表示 |
+| `-t` | sort by time, newest first | 時刻でソートし，新しいものを先頭にする |
+| `-r` | reverse order while sorting | ソート順を逆にする |
+: {tbl-colwidths="[20,35,45]"}
+
+::::
+
+[`-t` は `--sort=time` と同じ]{.mini-section}
+
+`--sort` の説明にも次のようにあります．
+
+```
+--sort=WORD
+       sort by WORD instead of name: none (-U), size (-S), time (-t),
+       version (-v), extension (-X), width
+```
+
+`-ltr` で古い順にすると，最新のエントリが一番下に来ます
+
+```bash
+% ls -lt sandbox
+total 12
+drwxrwxr-x 2 kirby kirby 4096 Dec  6 12:00 a
+drwxrwxr-x 2 kirby kirby 4096 Dec  4 12:00 b
+drwxrwxr-x 3 kirby kirby 4096 Dec  2 12:00 c
+
+% ls -ltr sandbox
+total 12
+drwxrwxr-x 3 kirby kirby 4096 Dec  2 12:00 c
+drwxrwxr-x 2 kirby kirby 4096 Dec  4 12:00 b
+drwxrwxr-x 2 kirby kirby 4096 Dec  6 12:00 a
+```
+
+### どの時刻でソートしているのか：`--time`
+
+
+::: {.callout-note}
+### RULE: `see --time` の参照先
+
+`-t` の説明にある「see --time」の参照先は次のとおり
+
+```
+--time=WORD
+       select which timestamp used to display or sort; access time
+       (-u): atime, access, use; metadata change time (-c): ctime,
+       status; modified time (default): mtime, modification; birth time:
+       birth, creation;
+```
+
+デフォルトで使われるのは mtime（modified time，最終更新時刻)
+
+:::
+
+
+デフォルトで使われるのは **mtime（modified time，最終更新時刻）** です．別の時刻を使いたい場合は次のように指定します．
+
+| 指定 | 使われる時刻 |
+|---|---|
+| （デフォルト） / `--time=mtime` | 最終更新時刻 (mtime) |
+| `-u` / `--time=atime` | 最終アクセス時刻 (atime) |
+| `-c` / `--time=ctime` | inode のステータス変更時刻 (ctime) |
+| `--time=birth` | 作成時刻 (birth time)．ファイルシステムが対応している場合のみ |
+
+`-u` と `-c` は `-l` と組み合わせたときの挙動が少し分かりにくいので注意が必要です．`-c` の説明は次のとおりです（`-u` も同じ構造です）．
+
+```
+-c     with -lt: sort by, and show, ctime (time of last change of file
+       status information); with -l: show ctime and sort by name;
+       otherwise: sort by ctime, newest first
+```
+
+`-lc` だけでは ctime が**表示**されるだけでソートは名前順です．ctime でソートしたい場合は `-ltc` のように `-t` も付けます．
+
+![`-u` / `-c` は使う時刻を選び，その時刻でソートするかは `-t` と `-l` で決まる](./figures/ls-time-option-flow.svg)
+
+分かりにくさの原因は，`-u` / `-c` が「どの時刻を使うか」と「時刻でソートするか」の2つを兼ねているように見える点にあります．実際には，`-u` / `-c` が決めるのは使う時刻の種類だけです．その時刻でソートするかどうかは次のように決まります．
+
+- `-t` がある場合：その時刻でソートする（`ls -ltc`）
+- `-t` がなく `-l` がある場合：時刻は表示に使うだけで，ソートは名前順（`ls -lc`）
+- `-t` も `-l` もない場合：時刻は表示せず，その時刻でソートする（`ls -c`）
+
+### 日時の表示形式：`--time-style`
+
+デフォルトの `-l` の日時表示（`Dec  6 12:00`）は年が省略され，半年以上前のファイルでは時刻の代わりに年が表示されるなど，形式がそろいません．`--time-style` で形式を固定できます．
+
+```
+--time-style=TIME_STYLE
+       time/date format with -l; see TIME_STYLE below
+
+The TIME_STYLE argument can be full-iso, long-iso, iso, locale, or
++FORMAT.  FORMAT is interpreted like in date(1).
+```
+
+| `TIME_STYLE` | 表示例 |
+|---|---|
+| `full-iso` | `2026-12-06 12:00:00.000000000 +0900` |
+| `long-iso` | `2026-12-06 12:00` |
+| `iso` | `12-06 12:00`（古いファイルは `2025-12-06` のように年を表示） |
+| `+FORMAT` | `date(1)` の書式．例：`--time-style=+%Y/%m/%d` |
+: {tbl-colwidths="[25,75]"}
+
+`--full-time` は `-l --time-style=full-iso` と同じです．
+
+```bash
+% ls -lt --time-style=long-iso sandbox
+total 12
+drwxrwxr-x 2 kirby kirby 4096 2026-12-06 12:00 a
+drwxrwxr-x 2 kirby kirby 4096 2026-12-04 12:00 b
+drwxrwxr-x 3 kirby kirby 4096 2026-12-02 12:00 c
+```
+
+環境変数 `TIME_STYLE` を設定すると，デフォルトの形式を変更できます．
+
+```bash
+export TIME_STYLE=long-iso
+```
+
+## ディレクトリの mtime はいつ変わるのか
+
+なお，ディレクトリの更新日時が変わるのは，直下のファイルやディレクトリの追加，削除，名前変更があったときです．配下のファイルの中身を編集しただけでは変わらないことがあります．
+
+`man 7 inode` の mtime の項には次のように書かれています．
+
+```
+Last modification timestamp (mtime)
+       This is the file's last modification timestamp.  It is changed
+       by file modifications, for example, by mknod(2), truncate(2),
+       utime(2), and write(2) (of more than zero bytes).  Moreover, the
+       mtime timestamp of a directory is changed by the creation or
+       deletion of files in that directory.
+```
+
+![ファイルの中身の変更はそのファイルの mtime だけを，エントリの作成・削除はディレクトリの mtime を更新する](./figures/mtime-file-vs-directory.svg)
+
+ディレクトリの中身はエントリ（ファイル名と inode 番号の対応）の一覧なので，エントリの一覧が変わったときにディレクトリの mtime が更新されます．既存ファイルの中身を書き換えてもエントリの一覧は変わらないため，ディレクトリの mtime はそのままです．
+
+References
+----------
+- [lsコマンドの挙動](../2022-02-26-ls-command/index.qmd)

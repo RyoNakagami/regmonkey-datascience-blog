@@ -1,0 +1,81 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    op/.style={minimum width=4.6cm},
+    obj/.style={minimum width=4.4cm},
+    res/.style={minimum width=3.6cm},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- 上段：ファイル自身の変更 ----
+  \node[block, op] (opA) at (0,0)
+    {ファイルの中身を変更\\[2pt]
+     {\footnotesize \texttt{write(2)}（1 バイト以上），\texttt{truncate(2)}}};
+  \node[note, below=2mm of opA]
+    {ほかに \texttt{utime(2)}，\texttt{mknod(2)} でも更新};
+
+  \node[block, obj] (file) at (7.0,0)
+    {ファイル \texttt{y.txt}（inode 1234）\\[2pt]
+     {\footnotesize 中身：データ本体}};
+
+  \node[accent, res] (resA) at (12.6,0.75)
+    {\texttt{y.txt} の mtime\\\textbf{更新される}};
+  \node[ng, res] (resA2) at (12.6,-0.95)
+    {\texttt{sandbox/b} の mtime\\\textbf{変わらない}};
+
+  % ---- 下段：ディレクトリ内のエントリの変更 ----
+  \node[block, op] (opB) at (0,-3.9)
+    {ディレクトリ内でファイルを\\作成・削除\\[2pt]
+     {\footnotesize \texttt{touch z.txt}，\texttt{rm z.txt} など}};
+
+  \node[block, obj, align=left] (dir) at (7.0,-3.9)
+    {ディレクトリ \texttt{sandbox/b}\\[2pt]
+     {\footnotesize エントリ一覧（名前 → inode）}\\[1pt]
+     {\footnotesize \texttt{y.txt} → 1234}\\
+     {\footnotesize \textcolor{azureblue}{＋ \texttt{z.txt} → 5678}}};
+
+  \node[accent, res] (resB) at (12.6,-3.9)
+    {\texttt{sandbox/b} の mtime\\\textbf{更新される}};
+
+  % ---- 列見出し ----
+  \coordinate (htop) at (0,1.75);
+  \node[step, anchor=south] at (opA |- htop)  {操作};
+  \node[step, anchor=south] at (file |- htop) {変更される対象};
+  \node[step, anchor=south] at (resA |- htop) {mtime の変化};
+
+  % ---- 配線 ----
+  \draw[wire] (opA) -- node[midway, above, sig] {中身だけ} (file);
+  \draw[wire] (file.east) -- ++(0.6,0) |- (resA.west);
+  \draw[wire, densely dashed, draw=darkgray] (file.east) ++(0.6,0) |- (resA2.west);
+  \draw[wire] (opB) -- node[midway, above, sig] {作成・削除} (dir);
+  \draw[wire] (dir) -- (resB);
+
+  % ディレクトリのエントリは inode（ファイル本体）を指す
+  \draw[->, densely dashed, draw=darkgray] (dir.north) --
+    node[midway, right, sig, align=left] {エントリが\\inode を指す} (file.south);
+
+  \node[note] at ($(resA2.south)+(0,-0.55)$) {エントリ一覧は同じ};
+  \node[note] at ($(resB.south)+(0,-0.55)$) {エントリ一覧が変わる};
+
+  % ---- 出典 ----
+  \node[font=\scriptsize, text=darkgray, anchor=north west]
+    at ($(opB.south west)+(0,-0.9)$)
+    {出典：\texttt{man 7 inode}（Last modification timestamp (mtime)）};
+\end{tikzpicture}
