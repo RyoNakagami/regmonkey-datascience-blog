@@ -1,0 +1,71 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    idle/.style={draw=darkgray, fill=white, rounded corners=3pt,
+                 align=center, minimum height=1.1cm, inner sep=5pt},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % --- 上段：主経路 ---
+  \node[block, minimum width=3.4cm] (cmd) at (0,0) {\texttt{hostname -i}\\[2pt]コマンド実行};
+  \node[block, minimum width=3.6cm] (gh) at (6.2,0) {\texttt{gethostname()}\\[2pt]自分の名前を取得};
+  \node[block, minimum width=3.6cm] (gai) at (12.6,0) {\texttt{getaddrinfo()}\\[2pt]名前→IP アドレス};
+
+  % --- ① カーネル ---
+  \node[block, minimum width=4.0cm] (kern) at (6.2,-3.0) {カーネルが保持する\\[2pt]ホスト名（nodename）};
+  \node[ext] (src) at (0,-3.0) {起動時：\texttt{/etc/hostname}\\[2pt]実行時：\texttt{hostname X}};
+
+  % --- ② NSS ---
+  \node[block, minimum width=3.6cm] (nss) at (12.6,-3.0)
+    {NSS\\[2pt]\texttt{/etc/nsswitch.conf}\\[2pt]{\footnotesize\texttt{hosts: files ... dns}}};
+  \node[idle, minimum width=3.6cm, text=darkgray] (dns) at (18.4,-3.0)
+    {dns\\[2pt]{\footnotesize\texttt{/etc/resolv.conf}→DNS}};
+  \node[note, align=center, anchor=north] at ([yshift=-3mm]dns.south) {hosts で見つかれば\\ここまで来ない};
+
+  \node[accent, minimum width=3.6cm] (files) at (12.6,-6.0) {files\\[2pt]\texttt{/etc/hosts}};
+  \node[accent, minimum width=3.4cm] (disp) at (0,-6.0) {画面に表示\\[2pt]\texttt{127.0.0.1}};
+
+  \node[note, anchor=west] (hostsnote) at ([xshift=6mm, yshift=2mm]files.east)
+    {{\color{azureblue}\texttt{127.0.0.1 localhost hogehoge}}\\[1pt]
+     ↑ 名前がこの行にあれば \texttt{127.0.0.1}\\[1pt]
+     （Debian 系の既定は \texttt{127.0.1.1 hogehoge}）};
+
+  % --- 配線 ---
+  \draw[wire] (cmd.east) -- (gh.west);
+  \draw[wire] (gh.east) -- node[midway, above, sig] {\texttt{hogehoge}} (gai.west);
+  \draw[wire] ([xshift=-6mm]gh.south) -- node[midway, left, sig] {\texttt{uname(2)}} ([xshift=-6mm]kern.north);
+  \draw[wire] ([xshift=6mm]kern.north) -- node[midway, right, sig] {\texttt{hogehoge}} ([xshift=6mm]gh.south);
+  \draw[->, draw=darkgray, dashed] (src.east) -- node[midway, above, sig] {設定} (kern.west);
+  \draw[wire] (gai.south) -- node[midway, right, sig] {引き方を参照} (nss.north);
+  \draw[wire] (nss.south) -- node[midway, right, sig] {1 番目：files} (files.north);
+  \draw[->, draw=darkgray, dashed] (nss.east) -- node[midway, above, sig] {2 番目} (dns.west);
+  \draw[wire] (files.west) -- node[midway, above, sig] {\texttt{127.0.0.1} を返す} (disp.east);
+
+  % --- ゾーン ---
+  \coordinate (ztop) at ([yshift=4mm]gh.north);
+  \coordinate (zbot1) at ([yshift=-4mm]kern.south);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(gh)(kern)(gh |- ztop)(kern |- zbot1)] (z1) {};
+    \node[zone, fit=(gai)(nss)(dns)(files)(hostsnote)(gai |- ztop)] (z2) {};
+  \end{scope}
+  \node[zlabel] at (z1.north) {① 自分の名前を知る};
+  \node[zlabel] at (z2.north) {② 名前を IP に解決する（glibc）};
+\end{tikzpicture}

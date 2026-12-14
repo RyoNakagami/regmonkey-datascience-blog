@@ -1,0 +1,64 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+  % --- 名前 → アドレス ---
+  \node[block, minimum width=2.8cm] (n1) at (0, 1.3) {\texttt{localhost}};
+  \node[block, minimum width=2.8cm] (n2) at (0,-1.3) {\texttt{hogehoge}\\[2pt]{\footnotesize 自分のホスト名}};
+  \node[block, minimum width=2.8cm] (a1) at (4.4, 1.3) {\texttt{127.0.0.1}};
+  \node[block, minimum width=2.8cm] (a2) at (4.4,-1.3) {\texttt{127.0.1.1}};
+  \node[note, anchor=north] at ([yshift=-1mm]a1.south) {標準（どの OS でも）};
+  \node[note, anchor=north] at ([yshift=-1mm]a2.south) {Debian/Ubuntu の慣習};
+
+  % --- 経路：lo ---
+  \node[accent, minimum width=3.6cm, minimum height=3.7cm] (lo) at (10.0,0)
+    {\texttt{lo}\\[4pt]\texttt{127.0.0.0/8} は\\すべて自分宛て\\[4pt]{\footnotesize マシンの外に出ない}};
+
+  % --- ソケット ---
+  \node[block, minimum width=4.4cm] (s1) at (16.9, 1.3) {\texttt{127.0.0.1:8000}\\[2pt]で待ち受け中のサーバー};
+  \node[ng, minimum width=4.4cm] (s2) at (16.9,-1.3) {\texttt{127.0.1.1:8000}\\[2pt]{\color{crimsonred}待ち受けていない}};
+
+  % --- 配線 ---
+  \draw[wire] (n1) -- (a1);
+  \draw[wire] (n2) -- (a2);
+  \draw[wire] (a1.east) -- (a1.east -| lo.west);
+  \draw[wire] (a2.east) -- (a2.east -| lo.west);
+  \draw[wire] (lo.east |- s1.west) -- node[midway, above, sig] {接続できる} (s1.west);
+  \draw[->, draw=crimsonred] (lo.east |- s2.west) -- node[midway, above, sig, text=crimsonred] {つながらない} (s2.west);
+
+  % --- ゾーン ---
+  \coordinate (ztop) at ([yshift=3mm]lo.north);
+  \coordinate (zbot) at ([yshift=-3mm]lo.south);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(n1)(n2)(a1)(a2)(n1 |- ztop)(n1 |- zbot)] (z1) {};
+    \node[zone, fit=(lo)(lo |- ztop)(lo |- zbot)] (z2) {};
+    \node[zone, fit=(s1)(s2)(s1 |- ztop)(s1 |- zbot)] (z3) {};
+  \end{scope}
+  \node[zlabel] at (z1.north) {名前解決（\texttt{/etc/hosts}）};
+  \node[zlabel] at (z2.north) {経路：同じ};
+  \node[note, anchor=north] at ([yshift=-2mm]z3.south)
+    {\texttt{0.0.0.0} で待ち受ければ両方つながる\\
+     送信元はどちらも \texttt{127.0.0.1}};
+  \node[note, anchor=north] at ([yshift=-2mm]z2.south)
+    {\texttt{127.0.1.1} は \texttt{lo} に未設定でも届く};
+  \node[zlabel] at (z3.north) {ソケット：別のアドレス};
+\end{tikzpicture}

@@ -1,0 +1,412 @@
+---
+title: "hostname -i はなにを返しているのか？"
+author: "Ryo Nakagami"
+date: "2026-12-12"
+date-modified: "2026-12-14"
+categories: [network, Linux]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- 想定環境は Ubuntu（Debian 系）
+- `hostname` はカーネルが持つホスト名を表示するコマンド．`sudo hostname X` での変更は再起動で消え，永続化するには `/etc/hostname`（`hostnamectl`）を書き換える
+- `hostname -i` は NIC のアドレスを読むのではなく，**自分のホスト名を名前解決した結果**（多くは `/etc/hosts` の値）を返す
+- Debian/Ubuntu の既定ではホスト名が `/etc/hosts` の `127.0.1.1` の行に書かれるので，LAN につながっていても `127.0.1.1` が返る
+- NIC に割り当てられたアドレスが欲しいときは `hostname -I` か `ip -br addr` を使う
+- `127.0.0.1` と `127.0.1.1` はどちらも自分自身に届くが，ソケットの待ち受けでは別のアドレスとして扱われる
+
+:::
+
+## hostname コマンドとは?
+
+::: {#cmd- .custom_command .blog-custom-border}
+### hostname コマンド
+
+以下のxつの機能を持ったコマンド:
+
+- システムのホスト名の表示
+- (rootユーザー限定だが)，システムのホスト名の変更
+- ホスト名から引いたネットワーク情報の表示
+
+```bash
+hostname      # ホスト名から引いたネットワーク情報の表示
+hostname -i   # ホストのIPアドレスを表示
+```
+
+:::
+
+::: {#exm- .custom_problem }
+### 実験結果に実行マシンを記録する
+
+GPU の種類やライブラリのビルドの違いで結果が変わることがあるので，あとで「どのマシンで回したか」を追えるようにしておきます．
+
+```bash
+out="results/$(date +%F)_$(hostname -s)"
+mkdir -p "$out"
+python train.py --outdir "$out"
+```
+
+Python の中では `socket.gethostname()` が同じ値を返すので，MLflow などのタグに入れておくのが定番です．
+
+```python
+import socket, mlflow
+mlflow.set_tag("host", socket.gethostname())
+```
+
+:::
+
+::: {#exm- .custom_problem }
+### コンテナや Pod の見分け
+
+Docker ではコンテナ ID，Kubernetes では Pod 名がそのままホスト名になります．
+
+```zsh
+% docker run -it --name hello-alpine alpine sh
+/ # hostname
+d324407553c5
+```
+
+この `d324407553c5` はコンテナ ID の先頭12文字で，ホスト側の `docker ps` の `CONTAINER ID` 列と一致します．
+どのレプリカがリクエストを受けたかをログで追えるように，ログにホスト名を入れます．
+
+```python
+logger.info("handled request", extra={"host": socket.gethostname()})
+```
+
+:::
+
+::: {#exm- .custom_problem }
+### 本番環境での誤操作を防ぐ
+
+データを消すような破壊的なスクリプトの冒頭で，本番マシンなら止めるようにしておきます．
+
+```bash
+if [ "$(hostname -s)" = prod-db01 ]; then
+  echo "本番では実行しません" >&2; exit 1
+fi
+```
+
+:::
+
+
+### よく使うオプション
+
+:::: {.no-border-top-table}
+
+| オプション | 出力例                     | 用途                                                          |
+| ---------- | -------------------------- | ------------------------------------------------------------- |
+| なし       | `gpu-server01.lab.example` | ログ・記録                                                    |
+| `-s`       | `gpu-server01`             | マシンごとの分岐，ファイル名                                  |
+| `-f`       | `gpu-server01.lab.example` | 他のマシンに自分の場所を伝える（分散処理，証明書，Kerberos） |
+| `-I`       | `192.168.1.20 172.17.0.1`  | 接続先 URL の表示，待ち受けアドレスの指定                     |
+| `-F <file>` | (出力なし)                | ファイルからホスト名を読んで設定する（root 限定．起動処理の `hostname -F /etc/hostname`） |
+
+
+::::
+
+## hostname -i はなにを返しているのか?
+
+::: {#cmd- .custom_command .blog-custom-border}
+### `hostname -i`
+
+**自分のホスト名を名前解決して得られた IP アドレス**を表示するオプション（`--ip-address`）．
+NIC に割り当てられたアドレスを読むのではなく，次の2つを順に行う:
+
+- `gethostname()` でカーネルが持つホスト名を取得する
+- そのホスト名で `getaddrinfo()` を呼び，NSS（`/etc/nsswitch.conf` の `hosts:` 行）の順に名前解決する
+
+```bash
+% hostname -i
+127.0.1.1
+% getent hosts "$(hostname)"   # 同じ名前解決を NSS 経由で行った結果
+127.0.1.1       kirby-Desktop
+```
+
+- 名前解決の結果に複数のアドレスがあれば，空白区切りですべて表示する
+- ホスト名を解決できないときはエラー（`Name or service not known` など）になる
+- `hostname -I` をもちいて `all ip address` を出力したほうが良いと `man` には記載がある
+
+:::
+
+
+
+`hostname -i` は，自分の IP アドレスをネットワークインターフェースから直接読んでいるわけではありません．
+次の2段階ステップを経てホスト名に対応するIPアドレスを取得しています:
+
+1. 自分のホスト名を知る
+2. そのホスト名を IP アドレスに**名前解決**する
+
+そのため，ネットワークにつながっているマシンでも `127.0.0.1` のようなループバックアドレスが返ることがあります．
+
+![`hostname -i` が IP アドレスを返すまでの流れ](figures/hostname-i-flow.svg){width="100%" fig-align="center"}
+
+[① 自分の名前を知る]{.mini-section}
+
+`hostname` は `gethostname()` を呼び，`gethostname()` は `uname(2)` でカーネルが持っているホスト名（nodename）を受け取ります．
+カーネルのこの値は，起動時に `/etc/hostname` から入り，実行中は `sudo hostname X` で書き換わります（[Appendix](#sec-appendix-sethostname) 参照）．
+
+[② 名前を IP に解決する]{.mini-section}
+
+次に，その名前で `getaddrinfo()` を呼びます．
+glibc は `/etc/nsswitch.conf` の `hosts:` 行に書かれた順に調べます．
+たいてい先頭は `files`（つまり `/etc/hosts`）で，ここで見つかればそのアドレスを返して終わり，DNS までは行きません．
+
+```bash
+% grep '^hosts:' /etc/nsswitch.conf   # Ubuntu Desktop の例
+hosts:          files mdns4_minimal [NOTFOUND=return] dns myhostname
+```
+
+図をすっきりさせるため，NSS の行は `files ... dns` と短くしています．
+実際の Ubuntu では `mdns4_minimal` や `myhostname` も並んでいますが，`files` で見つかればそれらは使われません．
+
+[127.0.0.1 が返るのはどんなときか]{.mini-section}
+
+以上から，`hostname -i` が `127.0.0.1` を返すのは次のどちらかの場合です．
+
+- `/etc/hosts` の `127.0.0.1 localhost hogehoge` のように，ホスト名が `127.0.0.1` の行に書かれている
+- ホスト名そのものが `localhost` になっている
+
+Debian/Ubuntu の既定では，ホスト名は `127.0.1.1` の行に書かれます．
+その場合は `127.0.1.1` が返ります．
+
+```bash
+% cat /etc/hosts
+127.0.0.1       localhost
+127.0.1.1       hogehoge
+```
+
+### NICにアサインされたIPアドレスと異なる理由
+
+LAN につながっている Ubuntu マシンで，`hostname -i` と NIC のアドレスを並べると，次のように食い違います．
+
+```bash
+% hostname -i
+127.0.1.1
+% ip -br -4 addr
+lo               UNKNOWN        127.0.0.1/8
+enp6s0           UP             192.168.1.20/24
+docker0          DOWN           172.17.0.1/16
+```
+
+ここまでの流れから分かるように，`hostname -i` は NIC を一度も見ていません．
+食い違う理由は次の2つです．
+
+[理由1：`/etc/hosts` は NIC の設定と連動しない]{.mini-section}
+
+`/etc/hosts` はただのテキストファイルで，NIC にアドレスが付いたり変わったりしても，誰も書き換えません．
+DHCP でアドレスをもらうマシンでは，インストールの時点でアドレスが決まっていないため，Debian/Ubuntu のインストーラは実在しない NIC のアドレスの代わりに `127.0.1.1` を書いておきます．
+こうしておけば，ネットワークにつながっていなくても自分のホスト名を名前解決できます．
+
+[理由2：名前は1つでも NIC は複数ある]{.mini-section}
+
+上の例でも，`lo`・`enp6s0`・`docker0` と NIC が3つあり，それぞれ別のアドレスを持っています．
+VPN や Docker を使っていれば，NIC はさらに増えます．
+
+- 名前解決は「ホスト名 → アドレス」の対応を引くだけなので，どの NIC のアドレスを返すべきかを判断する情報を持っていない
+- 「自分の IP アドレス」が1つに決まらない以上，名前から引いた1つのアドレスが NIC の実態と合わないのは仕方ない
+
+::: {.callout-note}
+## 外向きの IP アドレスが欲しいとき
+
+`hostname -i` はあくまで「名前を引いた結果」なので，他のマシンから到達できるアドレスが欲しいときには向きません．
+インターフェースに割り当てられたアドレスを知りたいときは，名前解決を通らない `hostname -I` や `ip -br addr` を使います．
+
+```bash
+hostname -I     # 全インターフェースのアドレス（ループバックは除く）
+ip -br addr     # インターフェースごとのアドレス一覧
+```
+
+:::
+
+## Appendix: ホスト名の変更 {#sec-appendix-sethostname}
+
+root 権限で `hostname` コマンドに新しいホスト名を渡すと，システムのホスト名を変更できます．
+
+```bash
+sudo hostname host01.example.com
+hostname
+# host01.example.com
+```
+
+ただし，この変更は**再起動すると元に戻ります**．
+
+![hostname コマンドによるホスト名の設定・変更・参照の流れ](figures/hostname-set-flow.svg){width="100%" fig-align="center"}
+
+[ホスト名の保存場所はカーネル]{.mini-section}
+
+ホスト名はファイルではなく，カーネル内の `kernel.hostname` という値に保存されています．
+`hostname` コマンドは，
+
+- 変更時は `sethostname(2)`
+- 表示時は `gethostname(2)`
+
+というシステムコールを通じて，この値を読み書きします．カーネル内の値は `/proc/sys/kernel/hostname` や `sysctl` からも確認できます．
+
+```bash
+cat /proc/sys/kernel/hostname
+# host01.example.com
+sysctl kernel.hostname
+# kernel.hostname = host01.example.com
+```
+
+カーネル内の値はメモリ上にしかないため，再起動すると消えます．
+
+[起動時は設定ファイルから読み込んで設定する]{.mini-section}
+
+そこで，システム起動時には，設定ファイルに書かれたホスト名を読み込み，`hostname` コマンドを実行してカーネルに設定します．
+Ubuntu では，この設定ファイルは `/etc/hostname` です．
+
+```bash
+# 起動処理で行われていることと同等の操作
+hostname -F /etc/hostname
+```
+
+`sudo hostname host01.example.com` が書き換えるのはカーネル内の値だけで，`/etc/hostname` は変わりません．
+
+```bash
+cat /etc/hostname
+# 変更前のホスト名のまま
+```
+
+そのため，再起動すると起動処理が `/etc/hostname` から元のホスト名を読み込み直し，変更が失われます．
+
+::: {.callout-note}
+## ホスト名を永続的に変更するには
+
+再起動後もホスト名を変えておきたいときは，`/etc/hostname` を書き換えます．
+systemd を使う Ubuntu では，カーネル内の値と `/etc/hostname` をまとめて変更できる `hostnamectl` を使うのが一般的です．
+
+```bash
+sudo hostnamectl set-hostname host01.example.com
+```
+
+なお，systemd 環境では起動時に `hostname` コマンドを実行する代わりに，systemd 自身が `/etc/hostname` を読み込んで `sethostname(2)` を呼びます．
+仕組み(設定ファイル → カーネル)は同じです．
+
+:::
+
+## Appendix: `127.0.0.1` と `127.0.1.1` の違い
+
+どちらもループバックアドレスで，送ったパケットはマシンの外に出ず，自分自身に届きます．
+違いが出るのは，サーバーがどのアドレスで待ち受けるかと，アクセス制御のルールにどのアドレスを書くかです．
+
+![`127.0.0.1` と `127.0.1.1` は経路は同じだが，ソケットでは別のアドレスとして扱われる](figures/loopback-127-diff.svg){width="100%" fig-align="center"}
+
+[共通点：どちらも自分自身につながる]{.mini-section}
+
+Linux は `127.0.0.0/8`（`127.0.0.0`〜`127.255.255.255`）をまるごとループバックとして扱います．
+
+```bash
+% ip route show table local | grep 127
+local 127.0.0.0/8 dev lo proto kernel scope host src 127.0.0.1
+local 127.0.0.1 dev lo proto kernel scope host src 127.0.0.1
+broadcast 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1
+```
+
+インターフェース `lo` に設定されているアドレスは `127.0.0.1/8` だけです．
+それでも，`127.0.1.1` や `127.1.2.3` に送っても自分に届きます．
+
+```bash
+% ping -c1 127.1.2.3
+64 bytes from 127.1.2.3: icmp_seq=1 ttl=64 time=0.017 ms
+```
+
+[違い]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| 項目             | `127.0.0.1`                                    | `127.0.1.1`                                                         |
+| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------- |
+| 位置づけ         | 標準的な「localhost」のアドレス（どの OS でも共通） | Debian/Ubuntu だけの慣習．自分のホスト名を書いておくための仮のアドレス |
+| 解決される名前   | `localhost`                                    | 自分のホスト名（例: `hogehoge`）                                    |
+| `lo` への設定    | 明示的に設定されている                         | 設定はないが，`127.0.0.0/8` の範囲内なので届く                      |
+| IPv6 の対応先    | `::1`                                          | なし                                                                |
+| ソケット上の扱い | 別のアドレス                                   | 別のアドレス                                                        |
+
+::::
+
+[実際に困るのはソケットの待ち受け]{.mini-section}
+
+経路は同じでも，`127.0.0.1` と `127.0.1.1` はアドレスとしては別物です．
+そのため，片方で待ち受けているサーバーには，もう片方からはつながりません．
+
+```bash
+% python3 -m http.server 8000 --bind 127.0.0.1 &
+% curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000
+200
+% curl http://127.0.1.1:8000
+curl: (7) Failed to connect to 127.0.1.1 port 8000 after 0 ms: Couldn't connect to server
+```
+
+逆も同じです．
+たとえば設定ファイルで「待ち受けアドレス＝自分のホスト名」としたサービスは `127.0.1.1` で待ち受けるので，`localhost` からはつながりません．
+両方から受けたいときは `0.0.0.0` で待ち受けます．
+
+[アクセス制御：区別されるのは宛先アドレス]{.mini-section}
+
+アドレスで許可・拒否を決めるルールでは，**宛先**と**送信元**のどちらを見ているかで結果が変わります．
+
+- 宛先アドレスを見るルール（待ち受けアドレス，`iptables -d 127.0.0.1` など）は `127.0.0.1` と `127.0.1.1` を区別する
+- 送信元アドレスを見るルール（PostgreSQL の `pg_hba.conf`，アプリの「localhost からだけ許可する」判定など）は，どちらに接続しても `127.0.0.1` から来たとみなす
+
+送信元が `127.0.0.1` になるのは，`lo` に付いているアドレスが `127.0.0.1` だけで，カーネルがそれを送信元に選ぶためです．
+`127.0.1.1` で待ち受けるサーバーに接続して確かめると，相手のアドレスは `127.0.0.1` になります．
+
+```bash
+% ip route get 127.0.1.1
+local 127.0.1.1 dev lo table local src 127.0.0.1 uid 1000
+% python3 - <<'EOF'
+import socket
+s = socket.socket(); s.bind(("127.0.1.1", 8766)); s.listen()
+c = socket.create_connection(("127.0.1.1", 8766))
+print(s.accept()[1])
+EOF
+('127.0.0.1', 33556)
+```
+
+そのため，PostgreSQL の `pg_hba.conf` に `host all all 127.0.0.1/32` とだけ書いていても，`psql -h "$(hostname)"` の接続はこの行に一致します．
+この接続で問題になるのは認証より手前の待ち受けで，既定の `listen_addresses = 'localhost'` のままだと `127.0.1.1` では待ち受けていないため，接続自体が拒否されます．
+
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: ホスト (host)
+    description: |
+      ネットワークに接続され，IP アドレスを割り当てられて通信できるコンピューターや機器の総称．サーバー・PC・スマートフォン・仮想マシン・コンテナなどが該当する．各ホストは人間向けの識別名としてホスト名を持ち，Linux では `gethostname(2)` で取得し，`/etc/hostname` に保存する．
+
+  - def: su コマンド
+    description: |
+      ログアウトせずに別のユーザーへ切り替えて，シェルを起動するコマンド．ユーザー名を省略すると root に切り替わり，切り替え先ユーザーのパスワードを求められる．`su -` (`su -l`) とすると，切り替え先ユーザーのログイン環境(環境変数・ホームディレクトリなど) を読み込み直す．
+
+  - def: FQDN (Fully Qualified Domain Name)
+    description: |
+      ホスト名と DNS ドメイン名をつなげ，DNS の階層構造の中で位置を一意に特定できる完全な名前．例えば `ursula.example.com` では，`ursula` がホスト名，`example.com` が DNS ドメイン名になる．
+
+  - def: NSS (Name Service Switch)
+    description: |
+      glibc が提供する仕組みで，ホスト名・ユーザー・グループなどの名前情報を，どの情報源からどの順番で引くかを切り替える．設定は `/etc/nsswitch.conf` に書き，例えば `hosts: files dns` なら，ホスト名を `/etc/hosts` (files) → DNS の順に名前解決する．`getaddrinfo(3)` などの名前解決関数はこの設定に従うため，`hostname -i` が返す IP アドレスも NSS の設定に左右される．`getent hosts <名前>` で，NSS 経由の名前解決結果を確認できる．
+
+  - def: DNS (Domain Name System)
+    description: |
+      ホスト名やドメイン名と IP アドレスを対応づける，インターネット上の分散型の名前解決システム．名前空間はルート (`.`) を頂点とする木構造になっていて，`com` や `jp` などのトップレベルドメインから下の階層へと管理が委ねられている．クライアントはリゾルバー(DNS キャッシュサーバー) に問い合わせ，リゾルバーが権威 DNS サーバーを順にたどって答えを返す．Linux では問い合わせ先のサーバーを `/etc/resolv.conf` に書き，`dig` や `nslookup` で DNS 単体の問い合わせ結果を確認できる．`/etc/hosts` は DNS ではなくローカルのファイルなので，両者をまとめた名前解決の結果は NSS の設定に従う．
+```
+
+:::
+
+
+References
+----------
+- [IPアドレス 0.0.0.0](../2024-12-07-meta-address/index.qmd)

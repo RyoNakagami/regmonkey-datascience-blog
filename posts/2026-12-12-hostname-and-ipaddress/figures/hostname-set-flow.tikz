@@ -1,0 +1,64 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    file/.style={draw=navy, fill=white, cylinder, shape border rotate=90,
+                 aspect=0.25, align=center, minimum width=2.8cm, minimum height=1.5cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % --- ユーザー空間：hostname コマンド（3つの使い方） ---
+  \node[block, minimum width=5.4cm] (boot) {\texttt{hostname -F /etc/hostname}\\[2pt]起動処理が実行};
+  \node[block, minimum width=5.4cm, below=1.3cm of boot] (set) {\texttt{hostname host01.example.com}\\[2pt]root が実行};
+  \node[block, minimum width=5.4cm, below=1.3cm of set] (get) {\texttt{hostname}\\[2pt]ホスト名の表示};
+  \node[step, anchor=south west] at (boot.north west) {① 起動時};
+  \node[step, anchor=south west] at (set.north west) {② 実行中の変更};
+  \node[step, anchor=south west] at (get.north west) {③ 参照};
+
+  % --- ディスク：設定ファイル ---
+  \node[file, left=2.8cm of boot] (etc) {\texttt{/etc/hostname}};
+  \node[note, align=center, anchor=south] at ([yshift=2mm]etc.north) {Ubuntu で永続化\\されるホスト名};
+
+  % --- カーネル ---
+  \node[accent, minimum width=3.6cm, minimum height=1.6cm, right=3.0cm of set] (kern)
+    {\texttt{kernel.hostname}\\[2pt]カーネル内の値};
+
+  % --- 配線 ---
+  \draw[wire] (etc.east) -- node[midway, above, sig] {起動時に読む} (boot.west);
+  \draw[wire] (boot.east) -| node[pos=0.25, above, sig] {\texttt{sethostname(2)}} ([xshift=-6mm]kern.north);
+  \draw[wire] (set.east) -- node[midway, above, sig] {\texttt{sethostname(2)}} (kern.west);
+  \draw[wire] ([xshift=6mm]kern.south) |- node[pos=0.75, below, sig] {\texttt{gethostname(2)}} (get.east);
+
+  % ② は /etc/hostname を書き換えない
+  \draw[draw=lightgray, dashed, line width=1.2pt]
+    (set.west) -| ([xshift=6mm]etc.south);
+  \node[sig, text=crimsonred, anchor=south east] at ([xshift=-2mm]set.west)
+    {書き換えない};
+  \node[note, anchor=north east] at ([xshift=-2mm, yshift=-1mm]set.west)
+    {→ 再起動すると\\① で元のホスト名に戻る};
+
+  % --- ゾーン ---
+  \coordinate (ztop) at ([yshift=5mm]boot.north);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(boot)(get)(boot |- ztop)] (zuser) {};
+    \node[zone, fit=(kern)(kern |- ztop)(kern |- get.south)] (zkern) {};
+  \end{scope}
+  \node[zlabel] at (zuser.north) {ユーザー空間};
+  \node[zlabel] at (zkern.north) {カーネル};
+\end{tikzpicture}
