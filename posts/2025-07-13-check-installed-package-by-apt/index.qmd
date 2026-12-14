@@ -1,0 +1,625 @@
+---
+title: "installed packageを確認する"
+author: "Ryo Nakagami"
+date: "2025-07-13"
+date-modified: "2026-12-14"
+categories: [環境構築, Linux, Ubuntu]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+:::: {.no-border-top-table}
+
+| 知りたいこと | コマンド |
+| ------------ | -------- |
+| インストール済みか，手動か自動か | `apt list --installed '<pattern>'` |
+| 入っているバージョン，更新候補，取得元のリポジトリ | `apt-cache policy <pkg>` |
+| 依存関係・説明などの詳細 | `apt show <pkg>` / `dpkg -s <pkg>` |
+| 削除済み（`rc`）も含めた状態の一覧 | `dpkg -l '<pattern>'` |
+| パッケージが置いたファイル | `dpkg -L <pkg>` |
+| あるファイルがどのパッケージのものか | `dpkg -S <path>` |
+| いつ・どのコマンドでインストールしたか | `zgrep -h -B3 '<pkg>' /var/log/apt/history.log*` |
+| シェルスクリプトでインストール済みか判定する（出力形式が安定している） | `dpkg-query -W -f='${Status}' <pkg>` |
+: {tbl-colwidths="[50,50]"}
+
+::::
+
+- APT 系はリポジトリの情報（他のバージョン・取得元）も読み，dpkg 系は手元にインストールされたものだけを読む
+- `dpkg -L` に出るのはパッケージに含まれていたファイルだけ．メンテナスクリプトが作ったユーザー・グループや systemd の有効化リンク，実行時に作られるデータは出ない
+
+:::
+
+
+## コマンドの使い分け
+
+
+::: {.callout-note}
+## RULE
+
+- 「パッケージ単位で知りたいのか」「ファイル単位で知りたいのか」で分けて，知りたい内容を整理する
+
+:::
+
+![知りたいことと確認コマンドの対応](figures/command-selector.svg){width="100%" fig-align="center"}
+
+同じパッケージを調べても APT 系と dpkg 系で出力が違うのは，読んでいるデータが違うからです．
+
+![各コマンドが読むデータ](figures/data-source.svg){width="100%" fig-align="center"}
+
+:::: {.no-border-top-table}
+
+| データ | 中身 | 更新するもの |
+| ------ | ---- | ------------ |
+| `/var/lib/apt/lists/` | リポジトリから取得したパッケージ一覧．インストールしていないバージョンも含む | `apt update` |
+| `/var/lib/apt/extended_states` | 自動インストールされたパッケージの印 | `apt install`，`apt-mark` |
+| `/var/lib/dpkg/status` | インストール済みパッケージの状態とバージョン | dpkg |
+| `/var/lib/dpkg/info/<pkg>.list` | パッケージごとのファイル一覧 | dpkg |
+: {tbl-colwidths="[32,48,20]"}
+
+::::
+
+- dpkg はリポジトリを知らないので，「他にどのバージョンがあるか」「どこから来たか」は APT 系でしか分からない
+- APT もインストール状態は `/var/lib/dpkg/status` から読んでいる．インストール状態の情報源は dpkg が1つだけ持つ
+
+
+## パッケージがインストールされているか確認する
+
+### `apt list --installed`
+
+```zsh
+% apt list --installed '*docker-ce'
+Listing... Done
+docker-ce/noble,now 5:29.10.2-1~ubuntu.24.04~noble amd64 [installed]
+N: There are 79 additional versions. Please use the '-a' switch to see them.
+```
+
+[読み方]{.mini-section}
+
+```text
+docker-ce / noble,now / 5:29.10.2-1~ubuntu.24.04~noble / amd64 / [installed]
+パッケージ名  取得元      バージョン                       アーキテクチャ  状態
+```
+
+- `noble,now`：`noble` リポジトリにあり，`now`（現在インストール済み）であることを表す
+- `N: There are 79 additional versions.`：リポジトリには他に79のバージョンがあるという意味．`apt list -a docker-ce` で一覧できる．この情報は `/var/lib/apt/lists/` から来ている
+
+`[ ]` 内の表示で，インストールの経緯が分かります．
+
+:::: {.no-border-top-table}
+
+| 表示 | 意味 |
+| ---- | ---- |
+| `[installed]` | ユーザーが明示的にインストールした（手動） |
+| `[installed,automatic]` | 依存関係のために自動でインストールされた．`autoremove` の対象になりうる |
+| `[installed,local]` | どのリポジトリにも無い．`.deb` ファイルを直接インストールした場合など |
+| `[installed,upgradable to: X]` | リポジトリにより新しいバージョン X がある |
+: {tbl-colwidths="[35,65]"}
+
+::::
+
+```zsh
+% apt list --installed 'docker*'
+Listing... Done
+docker-ce-cli/noble,now 5:29.10.2-1~ubuntu.24.04~noble amd64 [installed]
+docker-ce-rootless-extras/noble,now 5:29.10.2-1~ubuntu.24.04~noble amd64 [installed,automatic]
+docker-ce/noble,now 5:29.10.2-1~ubuntu.24.04~noble amd64 [installed]
+docker-desktop/now 4.97.0-244584 amd64 [installed,local]
+...
+```
+
+- `docker-ce-rootless-extras` は `docker-ce` の Recommends として自動で入った
+- `docker-desktop` は配布元の `.deb` を直接インストールしたので `local` になり，取得元も `now` だけになる
+
+[よく使うオプション]{.mini-section}
+
+```zsh
+## 手動でインストールしたパッケージだけ
+% apt list --manual-installed
+
+## 更新できるパッケージだけ
+% apt list --upgradable
+
+## リポジトリにある全バージョン（インストール済みには [installed] が付く）
+% apt list -a docker-ce
+```
+
+[情報の取得先]{.mini-section}
+
+`apt list` の1行は，3か所のデータを組み合わせて作られています．
+
+:::: {.no-border-top-table}
+
+| 表示 | 取得先 | 該当する記述 |
+| ---- | ------ | ------------ |
+| `now`，バージョン，`[installed]` | `/var/lib/dpkg/status` | `Status: install ok installed`，`Version:` |
+| `noble`（取得元），`upgradable to:`，他のバージョン数 | `/var/lib/apt/lists/*_Packages` | リポジトリごとのパッケージ一覧 |
+| `automatic` | `/var/lib/apt/extended_states` | `Auto-Installed: 1` |
+: {tbl-colwidths="[34,33,33]"}
+
+::::
+
+```zsh
+% grep -A7 '^Package: docker-ce$' /var/lib/dpkg/status
+Package: docker-ce
+Status: install ok installed
+Priority: optional
+Section: admin
+Installed-Size: 112836
+Maintainer: Docker <support@docker.com>
+Architecture: amd64
+Version: 5:29.10.2-1~ubuntu.24.04~noble
+
+% grep -A2 '^Package: docker-ce-rootless-extras$' /var/lib/apt/extended_states
+Package: docker-ce-rootless-extras
+Architecture: amd64
+Auto-Installed: 1
+
+% ls /var/lib/apt/lists/ | grep docker
+download.docker.com_linux_ubuntu_dists_noble_InRelease
+download.docker.com_linux_ubuntu_dists_noble_stable_binary-amd64_Packages
+download.docker.com_linux_ubuntu_dists_noble_stable_Contents-amd64.lz4
+```
+
+- `*_Packages` がリポジトリのパッケージ一覧．`*_Contents-*` は `apt-file` が使うファイル一覧（後述）
+- `local` は，`status` にはあるが `lists/` のどのリポジトリにも無いパッケージに付く
+- 実行のたびにこれらのテキストを解析すると遅いので，APT は解析結果を `/var/cache/apt/pkgcache.bin` にまとめて保存し，普段はそれを読む．元のファイルが更新されていれば作り直す
+- `lists/` は `apt update` を実行した時点のスナップショット．`apt update` をしばらく実行していないと，`upgradable to:` や他のバージョン数は古い情報になる
+
+::: {.callout-warning}
+### パターンはクォートする
+
+zsh では，`*docker*` のようなパターンをクォートしないとシェルがファイル名として展開しようとし，カレントディレクトリに一致するファイルが無ければ `zsh: no matches found` で止まります．bash でも一致するファイルがあると展開されてしまうので，パターンは `'*docker*'` のようにクォートします．`dpkg -l` も同じです．
+
+:::
+
+### `dpkg -l`
+
+```zsh
+% dpkg -l '*docker*'
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name                      Version                        Architecture Description
++++-=========================-==============================-============-================================
+ii  docker-buildx-plugin      0.39.1-1~ubuntu.24.04~noble    amd64        Docker Buildx plugin extends ...
+ii  docker-ce                 5:29.10.2-1~ubuntu.24.04~noble amd64        Docker: the open-source appli...
+ii  docker-ce-cli             5:29.10.2-1~ubuntu.24.04~noble amd64        Docker CLI: the open-source a...
+ii  docker-ce-rootless-extras 5:29.10.2-1~ubuntu.24.04~noble amd64        Rootless support for Docker.
+un  docker-cli                <none>                         <none>       (no description available)
+ii  docker-compose-plugin     5.8.1-1~ubuntu.24.04~noble     amd64        Docker Compose (V2) plugin fo...
+ii  docker-desktop            4.97.0-244584                  amd64        Docker Desktop is an easy-to-...
+un  docker.io                 <none>                         <none>       (no description available)
+```
+
+[読み方]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| 位置 | 意味 | 主な値 |
+| ---- | ---- | ------ |
+| 1文字目 | 望ましい状態（Desired） | `i`：インストール，`r`：削除，`p`：purge，`h`：hold，`u`：不明 |
+| 2文字目 | 現在の状態（Status） | `i`：インストール済み，`c`：設定ファイルのみ，`n`：未インストール |
+| 3文字目 | エラー | 空白：なし，`R`：再インストールが必要 |
+: {tbl-colwidths="[15,30,55]"}
+
+::::
+
+- `ii`：インストール済み
+- `rc`：`apt remove` で削除済みだが，設定ファイルが残っている（[APTによるパッケージの削除](../2025-07-12-apt-package-remove/index.qmd) を参照）
+- `hi`：`apt-mark hold` で更新を止めているインストール済みパッケージ
+- `un`：インストール済みパッケージの依存関係などに名前だけ出てくる，未インストールのパッケージ（後述）
+
+`apt list --installed` との違いは，`rc` や `un` のように「インストールされていないが dpkg が知っている」パッケージも表示される点です．パターンを付けずに `dpkg -l` を実行した場合は，`un`（未インストール）のパッケージは表示されません．
+
+[情報の取得先]{.mini-section}
+
+- `dpkg -l` がパッケージの情報として読むのは `/var/lib/dpkg/status` だけ
+- リポジトリの情報（`/var/lib/apt/lists/`）も自動インストールの印（`extended_states`）も読まないので，「どこから来たか」「手動か自動か」は表示されない
+
+:::: {.no-border-top-table}
+
+| 表示 | `status` の該当する記述 |
+| ---- | ----------------------- |
+| 1〜3文字目（`ii` など） | `Status: install ok installed`（望ましい状態・エラー・現在の状態の順） |
+| `Version` / `Architecture` | `Version:` / `Architecture:` |
+| `Description` | `Description:` の1行目 |
+: {tbl-colwidths="[30,70]"}
+
+::::
+
+`un` の行は少し特殊で，`status` にはそのパッケージの項目がありません．インストール済みパッケージの `Conflicts:` や `Suggests:` などに名前が出てくるため，dpkg が「名前だけ知っている」状態になっています．
+
+```zsh
+## docker.io の項目は status に無い
+% grep -c '^Package: docker.io$' /var/lib/dpkg/status
+0
+
+## インストール済みパッケージの関係フィールドに名前が出てくる
+% dpkg -s docker-ce docker-ce-cli | grep -E '^(Package|Suggests|Conflicts):'
+Package: docker-ce
+Conflicts: docker.io
+Package: docker-ce-cli
+Suggests: docker-model-plugin
+Conflicts: docker-cli, docker.io
+```
+
+
+## バージョンと取得元を確認する: `apt-cache policy`
+
+```zsh
+% apt-cache policy docker-ce
+docker-ce:
+  Installed: 5:29.10.2-1~ubuntu.24.04~noble
+  Candidate: 5:29.10.2-1~ubuntu.24.04~noble
+  Version table:
+ *** 5:29.10.2-1~ubuntu.24.04~noble 500
+        500 https://download.docker.com/linux/ubuntu noble/stable amd64 Packages
+        100 /var/lib/dpkg/status
+     5:29.10.1-1~ubuntu.24.04~noble 500
+        500 https://download.docker.com/linux/ubuntu noble/stable amd64 Packages
+     ...
+```
+
+:::: {.no-border-top-table}
+
+| 項目 | 意味 |
+| ---- | ---- |
+| `Installed` | 今インストールされているバージョン．未インストールなら `(none)` |
+| `Candidate` | `apt install` / `apt upgrade` したときに入るバージョン（候補バージョン） |
+| `Version table` | APT が知っている全バージョンと，それぞれの取得元・優先度 |
+| `***` | インストール済みのバージョンの印 |
+: {tbl-colwidths="[25,75]"}
+
+::::
+
+- `Installed` と `Candidate` が同じなら最新．違えば `apt upgrade` で `Candidate` に更新される
+- 各取得元の左の数字は優先度（pin priority）．APT は優先度が最も高いバージョンを `Candidate` に選ぶ（同じ優先度ならバージョンが新しい方）
+- `100 /var/lib/dpkg/status` はリポジトリではなく「今入っているもの」を表す行
+- 取得元の URL を見れば，Ubuntu 公式の `docker.io` ではなく Docker 社のリポジトリから入れた `docker-ce` であることが分かる
+
+:::: {.no-border-top-table}
+
+| 優先度 | 付くもの |
+| ------ | -------- |
+| 500 | 通常のリポジトリ（既定値） |
+| 100 | インストール済みのバージョン，backports のように自動では更新しないリポジトリ |
+| 990 | `apt install -t <release>` などで指定したリリース |
+| 1001 以上 | `/etc/apt/preferences.d/` で設定した pin．ダウングレードしてでもこのバージョンを入れる |
+: {tbl-colwidths="[18,82]"}
+
+::::
+
+引数を付けずに `apt-cache policy` を実行すると，登録されているリポジトリとその優先度を一覧できます．
+
+
+## パッケージの詳細を確認する
+
+### `apt show` と `dpkg -s`
+
+どちらもパッケージのメタデータ（control ファイルの内容）を表示しますが，読む場所が違うので表示される項目が少し違います．
+
+```zsh
+% apt show docker-ce
+Package: docker-ce
+Version: 5:29.10.2-1~ubuntu.24.04~noble
+...
+Installed-Size: 116 MB
+Pre-Depends: init-system-helpers (>= 1.54~)
+Depends: containerd.io (>= 2.1.5), docker-ce-cli, iptables, nftables, libc6 (>= 2.34), libsystemd0
+Recommends: apparmor, ca-certificates, docker-ce-rootless-extras, git, pigz, procps, xz-utils
+Conflicts: docker.io
+APT-Manual-Installed: yes
+APT-Sources: https://download.docker.com/linux/ubuntu noble/stable amd64 Packages
+...
+```
+
+```zsh
+% dpkg -s docker-ce
+Package: docker-ce
+Status: install ok installed
+...
+Version: 5:29.10.2-1~ubuntu.24.04~noble
+Depends: containerd.io (>= 2.1.5), docker-ce-cli, iptables, nftables, libc6 (>= 2.34), libsystemd0
+Conffiles:
+ /etc/default/docker 01f06689327cb8ded58332709d28670c
+ /etc/init.d/docker 4d456f2a4d37184f6ae185a400058582
+...
+```
+
+:::: {.no-border-top-table}
+
+| | `apt show` | `dpkg -s` |
+| - | ---------- | --------- |
+| 対象 | `Candidate` のバージョン（`-a` で全バージョン） | インストール済みのバージョン |
+| 未インストールのパッケージ | 表示できる | エラーになる |
+| 固有の項目 | `APT-Manual-Installed`（手動か），`APT-Sources`（取得元） | `Status`，`Conffiles`（設定ファイルとその MD5） |
+: {tbl-colwidths="[24,38,38]"}
+
+::::
+
+- `Status: install ok installed` は，`dpkg -l` の1〜3文字目（望ましい状態・エラー・現在の状態）を単語で書いたもの
+- `Conflicts: docker.io` があるので，`docker-ce` と Ubuntu 公式の `docker.io` は同時にインストールできない
+- `dpkg -s` は `un`（未インストール）のパッケージに対してもエラー（終了コード 1）になる
+
+### 依存関係を確認する
+
+```zsh
+## docker-ce が依存しているパッケージ
+% apt-cache depends docker-ce
+docker-ce
+  PreDepends: init-system-helpers
+  Depends: containerd.io
+  Depends: docker-ce-cli
+  ...
+  Conflicts: docker.io
+  Recommends: apparmor
+  ...
+
+## docker-ce に依存しているインストール済みのパッケージ
+% apt-cache rdepends --installed docker-ce | tail -n +3 | sort -u
+  docker-ce-cli
+  docker-ce-rootless-extras
+```
+
+`apt-cache rdepends` はリポジトリにあるバージョンごとに1行ずつ出力するので，同じ名前が何十行も並びます．`sort -u` で重複を除くと読みやすくなります．「このパッケージを削除したら何が困るか」を確認したいときに使います．
+
+
+## パッケージが作成したものを確認する
+
+パッケージをインストールしたときにシステムに増えるものは，次の4種類に分けられます．`dpkg -L` で分かるのは左の2つだけです．
+
+![パッケージがシステムに作るものと確認方法](figures/package-artifacts.svg){width="100%" fig-align="center"}
+
+### `dpkg -L`: パッケージが置いたファイル
+
+```zsh
+% dpkg -L docker-ce
+/.
+/etc
+/etc/default
+/etc/default/docker
+/etc/docker
+/etc/init.d
+/etc/init.d/docker
+/usr
+/usr/bin
+/usr/bin/docker-proxy
+/usr/bin/dockerd
+/usr/lib
+/usr/lib/systemd
+/usr/lib/systemd/system
+/usr/lib/systemd/system/docker.service
+/usr/lib/systemd/system/docker.socket
+/usr/libexec
+/usr/libexec/docker
+/usr/libexec/docker/docker-init
+/usr/share
+...
+/usr/share/man/man8/dockerd.8.gz
+```
+
+- ディレクトリも1行ずつ出るので，実行ファイルだけ見たいなら `dpkg -L docker-ce | grep /bin/` のように絞り込む
+- 出力の中身は `/var/lib/dpkg/info/docker-ce.list` そのもの
+- `docker` コマンド本体（`/usr/bin/docker`）は含まれていない．CLI は別パッケージの `docker-ce-cli` に分かれている
+
+インストールした後に「コマンド名が分からない」「設定ファイルの場所が分からない」ときは，まず `dpkg -L` を見ます．
+
+```zsh
+## パッケージが提供するコマンド
+% dpkg -L docker-ce | grep -E '/s?bin/'
+/usr/bin/docker-proxy
+/usr/bin/dockerd
+
+## systemd のユニット
+% dpkg -L docker-ce | grep systemd/system/
+/usr/lib/systemd/system/docker.service
+/usr/lib/systemd/system/docker.socket
+```
+
+### `dpkg -S`: ファイルからパッケージを逆引きする
+
+`dpkg -L` の逆で，ファイルがどのパッケージに含まれていたかを調べます．
+
+```zsh
+% dpkg -S /usr/bin/docker /usr/bin/dockerd
+docker-ce-cli: /usr/bin/docker
+docker-ce: /usr/bin/dockerd
+
+## 引数はパターンなので，パスの一部でも検索できる
+% dpkg -S bin/dockerd
+docker-ce: /usr/bin/dockerd
+docker-ce-rootless-extras: /usr/bin/dockerd-rootless-setuptool.sh
+docker-ce-rootless-extras: /usr/bin/dockerd-rootless.sh
+```
+
+`dpkg -S` は `/var/lib/dpkg/info/*.list` に記録された文字列と照合するだけなので，次の点に注意します．
+
+- シンボリックリンク経由のパスでは見つからない．Ubuntu 24.04 では `/bin` は `/usr/bin` へのリンクなので，`dpkg -S /bin/ls` は失敗し，`dpkg -S /usr/bin/ls` は成功する．`dpkg -S "$(readlink -f "$(command -v ls)")"` のように実体のパスに直してから渡す
+- パッケージ管理外のファイルは `no path found` になる．逆に言えば，`no path found` になったファイルは手動で置いたものか，スクリプト・プログラムが実行時に作ったもの
+
+```zsh
+% dpkg -S /var/lib/docker
+dpkg-query: no path found matching pattern /var/lib/docker
+```
+
+### 設定ファイル（conffile）
+
+`dpkg -L` の出力のうち，dpkg が設定ファイルとして特別に扱うものは `dpkg -s` の `Conffiles` で確認できます．
+
+```zsh
+% dpkg -s docker-ce | sed -n '/^Conffiles:/,/^[A-Z]/p'
+Conffiles:
+ /etc/default/docker 01f06689327cb8ded58332709d28670c
+ /etc/init.d/docker 4d456f2a4d37184f6ae185a400058582
+Description: Docker: the open-source application container engine
+```
+
+- 右の値はインストール時点のファイルの MD5．パッケージを更新するとき，dpkg はこの値と現在のファイルを比べ，ユーザーが書き換えていれば上書きする前に確認する
+- `apt remove` では残り，`apt purge` で削除されるのがこのファイル
+
+### メンテナスクリプトが作ったもの
+
+パッケージには，インストール・削除の前後に実行されるシェルスクリプト（メンテナスクリプト）が含まれていることがあります．インストール済みパッケージのスクリプトは `/var/lib/dpkg/info/` にあります．
+
+```zsh
+% ls /var/lib/dpkg/info/docker-ce.*
+/var/lib/dpkg/info/docker-ce.conffiles  /var/lib/dpkg/info/docker-ce.postrm
+/var/lib/dpkg/info/docker-ce.list       /var/lib/dpkg/info/docker-ce.preinst
+/var/lib/dpkg/info/docker-ce.md5sums    /var/lib/dpkg/info/docker-ce.prerm
+/var/lib/dpkg/info/docker-ce.postinst
+```
+
+:::: {.no-border-top-table}
+
+| ファイル | 中身 |
+| -------- | ---- |
+| `<pkg>.list` | パッケージのファイル一覧（`dpkg -L` が読む） |
+| `<pkg>.md5sums` | ファイルごとの MD5（`dpkg --verify` が使う） |
+| `<pkg>.conffiles` | 設定ファイルの一覧 |
+| `<pkg>.preinst` / `<pkg>.postinst` | 展開の前 / 後に実行されるスクリプト |
+| `<pkg>.prerm` / `<pkg>.postrm` | 削除の前 / 後に実行されるスクリプト |
+: {tbl-colwidths="[35,65]"}
+
+::::
+
+`docker-ce` の `postinst` を読むと，ファイルの展開以外に何をしているかが分かります．
+
+```zsh
+% grep -nE 'groupadd|deb-systemd-helper (enable|unmask)|update-rc.d' /var/lib/dpkg/info/docker-ce.postinst
+8:				groupadd --system docker
+45:		update-rc.d docker defaults >/dev/null
+58:	deb-systemd-helper unmask 'docker.service' >/dev/null || true
+64:		deb-systemd-helper enable 'docker.service' >/dev/null || true
+75:	deb-systemd-helper unmask 'docker.socket' >/dev/null || true
+81:		deb-systemd-helper enable 'docker.socket' >/dev/null || true
+```
+
+- 初回インストール時に `docker` グループを作る（`sudo` なしで `docker` を使うために，ユーザーを追加するあのグループ）
+- `docker.service` / `docker.socket` を有効化する．実体は `/etc/systemd/system/*.wants/` に作られるシンボリックリンク
+
+どちらも `dpkg -L` には出ず，`dpkg -S` でも見つかりません．存在は直接確かめます．
+
+```zsh
+% getent group docker
+docker:x:999:ryo_billiken
+
+% ls -l /etc/systemd/system/*/docker.*
+lrwxrwxrwx 1 root root 34 ... /etc/systemd/system/multi-user.target.wants/docker.service -> /lib/systemd/system/docker.service
+lrwxrwxrwx 1 root root 33 ... /etc/systemd/system/sockets.target.wants/docker.socket -> /lib/systemd/system/docker.socket
+
+% dpkg -S /etc/systemd/system/multi-user.target.wants/docker.service
+dpkg-query: no path found matching pattern /etc/systemd/system/multi-user.target.wants/docker.service
+```
+
+
+## いつインストールしたかを確認する
+
+APT は操作の履歴を `/var/log/apt/history.log` に残します．古いログは `history.log.1.gz` のように圧縮されてローテーションされるので，`zgrep` でまとめて検索します．
+
+```zsh
+% zgrep -h -B3 'docker-ce' /var/log/apt/history.log* | less
+```
+
+```text
+Start-Date: 2026-12-12  10:41:25
+Commandline: apt upgrade
+Requested-By: ryo_billiken (1000)
+Upgrade: ..., docker-ce:amd64 (5:29.10.1-1~ubuntu.24.04~noble, 5:29.10.2-1~ubuntu.24.04~noble), ...
+End-Date: 2026-12-12  10:41:43
+```
+
+:::: {.no-border-top-table}
+
+| 項目 | 意味 |
+| ---- | ---- |
+| `Commandline` | 実行したコマンド |
+| `Requested-By` | `sudo` を実行したユーザー |
+| `Install` / `Upgrade` / `Remove` / `Purge` | 対象パッケージとバージョン．`Upgrade` は `(旧, 新)`，自動で入ったものには `automatic` が付く |
+: {tbl-colwidths="[30,70]"}
+
+::::
+
+`dpkg -i` で `.deb` を直接インストールした場合は APT を経由しないので `history.log` には残りません．dpkg 単位の記録は `/var/log/dpkg.log` にあります．
+
+
+## Appendix: シェルスクリプトで判定する
+
+`apt list` の出力をパイプに流すと，次の警告が出ます．
+
+```zsh
+% apt list --installed 2>&1 | head -1
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+```
+
+`apt` は人が読むためのコマンドで，出力形式が将来変わる可能性があります．スクリプトでは `dpkg-query -W`（`--show`）を使い，`-f` で出力形式を指定します．
+
+```zsh
+% dpkg-query -W -f='${Package}\t${Version}\t${db:Status-Abbrev}\n' 'docker*'
+docker-buildx-plugin	0.39.1-1~ubuntu.24.04~noble	ii
+docker-ce	5:29.10.2-1~ubuntu.24.04~noble	ii
+docker-ce-cli	5:29.10.2-1~ubuntu.24.04~noble	ii
+...
+docker.io			un
+```
+
+`un` のパッケージも出力されるので，「インストール済みか」は終了コードではなく `Status` の値で判定します．
+
+```bash
+#!/usr/bin/env bash
+pkg=docker-ce
+
+if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'ok installed'; then
+  echo "$pkg is installed"
+else
+  echo "$pkg is not installed"
+fi
+```
+
+- `dpkg-query -W` は，dpkg が名前を知らないパッケージのときだけ終了コード 1 を返す．`un`（未インストール）や `rc`（設定ファイルのみ）でも 0 を返すので，終了コードだけでは判定できない
+- 使えるフィールドは `dpkg-query --showformat` の説明（`man dpkg-query`）にある．`${Installed-Size}`（KiB）や `${binary:Package}`（アーキテクチャ付きの名前）などがある
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: /var/lib/apt/lists/
+    description: |
+      `apt update` がリポジトリから取得したメタデータを保存するディレクトリ．`/etc/apt/sources.list` や `/etc/apt/sources.list.d/` に登録したリポジトリごとに，署名付きのリリース情報（`*_InRelease`）と，パッケージ名・バージョン・依存関係・ダウンロード先を並べたパッケージ一覧（`*_Packages`）が置かれる．`apt-file` を入れている場合は，ファイル一覧（`*_Contents-*`）も置かれる．ファイル名はリポジトリの URL の `/` を `_` に置き換えたものになる．`.deb` 本体は含まず，ダウンロードした `.deb` は `/var/cache/apt/archives/` に置かれる．
+  - def: 候補バージョン（Candidate）
+    description: |
+      `apt install` や `apt upgrade` を実行したときにインストールされるバージョン．APT が知っているバージョンのうち，優先度（pin priority）が最も高いものが選ばれ，同じ優先度ならバージョンが新しいものが選ばれる．`apt-cache policy` の `Candidate` 欄で確認できる．
+
+  - def: 優先度（pin priority）
+    description: |
+      APT がバージョンごとに付ける数値で，候補バージョンの選択に使う．通常のリポジトリは 500，インストール済みのバージョンは 100 で，`/etc/apt/preferences.d/` で変更できる．1000 を超える値を付けると，ダウングレードになってもそのバージョンがインストールされる．
+
+  - def: 設定ファイル（conffile）
+    description: |
+      パッケージが `/etc` 以下に配置する設定ファイルのうち，dpkg が特別に管理するもの．インストール時の MD5 が記録され，パッケージの更新時にユーザーの変更を上書きしないよう保護される．`dpkg -s` の `Conffiles` で確認でき，`apt purge` で初めて削除される．
+
+  - def: メンテナスクリプト（maintainer script）
+    description: |
+      パッケージに含まれ，インストール・更新・削除の前後に dpkg が実行するシェルスクリプト．`preinst` / `postinst` / `prerm` / `postrm` の4種類がある．ユーザー・グループの作成やサービスの有効化など，ファイルの配置だけではできない処理を行う．スクリプトが作ったものは `dpkg -L` には出ない．
+```
+
+:::
+
+
+References
+----------
+- [APTによるパッケージ管理](../2025-07-10-apt-package/index.qmd)
+- [APTによるパッケージの削除](../2025-07-12-apt-package-remove/index.qmd)
+- [Debian Policy Manual: Package maintainer scripts and installation procedure](https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html)
+- [Debian Policy Manual: Configuration files](https://www.debian.org/doc/debian-policy/ch-files.html#configuration-files)
+- [apt_preferences(5)](https://manpages.debian.org/apt_preferences)

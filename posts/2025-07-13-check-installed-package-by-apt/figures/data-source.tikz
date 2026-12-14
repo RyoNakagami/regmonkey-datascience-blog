@@ -1,0 +1,64 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    cmd/.style={draw=navy, fill=white, rounded corners=3pt, align=center,
+                minimum height=1.0cm, minimum width=3.4cm, inner sep=4pt},
+    src/.style={draw=navy, fill=aliceblue, rounded corners=3pt, align=center,
+                minimum height=1.3cm, minimum width=3.8cm, inner sep=4pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+  ]
+  % ---- コマンド（上段） ----
+  \node[cmd] (alist) at (0,0) {\texttt{apt list}};
+  \node[cmd] (apol)  at (3.9,0) {\texttt{apt-cache policy}};
+  \node[cmd] (ashow) at (7.8,0) {\texttt{apt show}};
+  \node[cmd] (dl)    at (12.6,0) {\texttt{dpkg -l}\\\texttt{dpkg -s}};
+  \node[cmd] (dL)    at (17.0,0) {\texttt{dpkg -L}\\\texttt{dpkg -S}};
+
+  % ---- データ（下段） ----
+  \node[src] (lists)  at (0.8,-3.6) {\texttt{/var/lib/apt/lists/}\\リポジトリのパッケージ一覧};
+  \node[src] (ext)    at (5.6,-3.6) {\texttt{/var/lib/apt/}\\\texttt{extended\_states}};
+  \node[src] (status) at (12.6,-3.6) {\texttt{/var/lib/dpkg/status}\\インストール状態と版};
+  \node[src] (info)   at (17.0,-3.6) {\texttt{/var/lib/dpkg/info/}\\\texttt{<pkg>.list}};
+
+  \node[note, below=2mm of lists]  {全バージョン・取得元\\（\texttt{apt update} で更新）};
+  \node[note, below=2mm of ext]    {自動インストールの印\\（\texttt{apt-mark} で変更）};
+  \node[note, below=2mm of status] {入っているパッケージだけ\\（dpkg が更新）};
+  \node[note, below=2mm of info]   {パッケージごとのファイル一覧\\（dpkg が更新）};
+
+  % ---- ゾーン ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(alist)(ashow)] (za) {};
+    \node[zone, fit=(dl)(dL)] (zd) {};
+  \end{scope}
+  \node[zlabel] at (za.north) {APT（高レベル）};
+  \node[zlabel] at (zd.north) {dpkg（低レベル）};
+
+  % ---- 読み取りの矢印 ----
+  % APT の各サブコマンドは同じデータを組み合わせて読むので，ゾーンから1本の幹で分岐させる
+  \coordinate (bus) at ($(za.south)+(0,-0.9)$);
+  \coordinate (aout) at ($(ext.east)!0.5!(status.west)$);
+  \draw[draw=navy] (za.south) -- (bus);
+  \draw[draw=navy] (bus -| lists) -- (bus -| aout);
+  \draw[wire] (bus -| lists) -- (lists.north);
+  \draw[wire] (bus -| ext) -- (ext.north);
+  \draw[wire] (bus -| aout) -- (aout |- status.west) -- (status.west);
+  \node[dot] at (bus) {};
+  \node[dot] at (bus -| ext) {};
+  \draw[wire] (dl.south) -- (status.north);
+  \draw[wire] (dL.south) -- (info.north);
+  \node[note, anchor=east] at ($(aout |- status.west)+(-0.1,1.35)$) {インストール状態は\\APT も dpkg から読む};
+\end{tikzpicture}
