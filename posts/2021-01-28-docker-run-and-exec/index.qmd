@@ -1,0 +1,168 @@
+---
+title: "docker run vs docker exec"
+subtitle: "docker 101"
+author: "Ryo Nakagami"
+date: "2021-01-28"
+date-modified: "2026-12-14"
+categories: [docker]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- `docker run <イメージ名>` は，イメージから新しい Docker コンテナを作成して起動するコマンド
+- `docker exec -it <コンテナ名> /bin/bash` は，起動中のコンテナ内で Bash を実行し，対話的に操作するためのコマンド
+- パイプ・スクリプト・CI から入力を流し込むときは `-i`，手で中に入って作業するときは `-it`
+:::
+
+## docker run コマンド
+
+::: {#cmd- .custom_command .blog-custom-border}
+### docker run
+
+イメージから新しいコンテナを作成（create）して起動（start）するコマンド．
+1行で次の4つの処理を順に実行する:
+
+1. **pull**: 手元にイメージがなければ Docker Hub から取得する
+2. **create**: イメージの上に書き込み用の層を1枚重ねて，新しいコンテナを作る（`run` のたびに必ず新しく作られる）
+3. **start**: イメージの既定コマンド（`ENTRYPOINT` + `CMD`）を PID 1（主プロセス）として起動する
+4. **attach**: `-it` を付けていれば，手元のターミナルを PID 1 の bash につなぐ
+
+```bash
+docker run -it rockylinux:9   # 既定コマンドの /bin/bash が PID 1 として起動する
+```
+
+- `exit` で bash を抜けると PID 1 が終わるので，コンテナは停止（Exited）する．停止するだけで削除はされない
+- もう一度 `docker run` すると，まっさらな別のコンテナが作られる．前のコンテナでの変更は入っていない
+
+:::
+
+[options]{.mini-section}
+
+`-it` は `-i` と `-t` の2つのオプションをまとめて書いたものです．それぞれ別の役割を持っています．
+
+:::: {.no-border-top-table}
+
+| オプション | 意味 |
+| ---------- | ---- |
+| `-i`, `--interactive` | 手元のキーボード入力（stdin）を，コンテナの PID 1 につなぎ続ける．付けないとコンテナの標準入力は空になり，bash はすぐに EOF を受け取る |
+| `-t`, `--tty` | コンテナ側に疑似端末を割り当てる．bash が対話モードになり，プロンプト・行編集・Tab 補完が使える．Ctrl-C も割り込みとして中のプロセスに届く |
+: {tbl-colwidths="[38,62]"}
+
+
+::::
+
+組み合わせごとの挙動は次のとおりです．
+
+![対話的に操作できるのは，標準入力（-i）と端末（-t）の両方をつなぐ -it のときだけ](./figures/docker-it-matrix.svg){#fig-docker-it-matrix}
+
+:::: {.no-border-top-table}
+
+| 指定 | 何が起きるか | 向いている場面 |
+| ---- | ------------ | -------------- |
+| なし | bash がすぐ EOF を受け取って終了し，コンテナは一瞬で Exited になる | Web サーバーのような常駐プロセスを動かすとき（通常は `-d` と組み合わせる） |
+| `-i` だけ | 入力は届くが端末がないので，プロンプトは出ない．コマンドを流せば結果は返ってくる | パイプで流し込むとき．例: `docker run -i rockylinux:9 bash < setup.sh` |
+| `-t` だけ | プロンプトは出るが，キー入力がコンテナに届かず操作できない | ほぼ使わない |
+| `-it` | 普通のターミナルとして対話的に操作できる | 手で中に入って作業するとき |
+
+::::
+
+- CI やパイプの中で `-it` を付けると，手元に端末がないため失敗する
+- スクリプトから実行するときは `-i` だけにする
+- `-it` で入っているときに Ctrl-P → Ctrl-Q を押すと，コンテナを止めずに抜けられる（デタッチ）．抜けたあとは `docker attach` で戻れる
+
+::: {#exm- .custom_problem }
+### パイプで流し込むときは `-it` ではなく `-i` を使う
+
+alpine イメージのコンテナで，`cat /etc/alpine-release`（Alpine のバージョンを表示するコマンド）をパイプ経由で `sh` に流し込んでみます．
+alpine には bash が入っていないので，起動するシェルには `sh` を指定しています．
+
+[`-it` を付けた場合: 失敗する]{.mini-section}
+
+```bash
+% echo 'cat /etc/alpine-release' | docker run -it --name hello-alpine alpine sh
+cannot attach stdin to a TTY-enabled container because stdin is not a terminal
+```
+
+- `echo ... |` でパイプをつないでいるので，`docker run` 自身の標準入力はキーボード（端末）ではなくパイプ
+- `-t` は手元の端末をコンテナの疑似端末につなぐ指定なので，手元に端末がないと成り立たない
+- docker CLI はコンテナを作る前にこの組み合わせを検査し，終了コード 1 で止まる
+- コンテナは作られない．`docker ps -a` にも `hello-alpine` は残らない
+- そのため，次のコマンドで同じ `--name hello-alpine` を指定しても名前の重複エラーにならない
+
+[`-i` だけにした場合: 成功する]{.mini-section}
+
+```bash
+% echo 'cat /etc/alpine-release' | docker run -i --rm --name hello-alpine alpine sh
+3.25.0
+```
+
+このコマンドは次の順に進みます:
+
+1. `-i` によって，パイプの中身 `cat /etc/alpine-release` がコンテナの PID 1 である `sh` の標準入力に届く
+2. 端末がないので `sh` は非対話モードで動き，プロンプトを出さずに読み込んだ行をそのまま実行する
+3. `cat` が Alpine のバージョン `3.25.0` を表示する（取得したイメージの版によって値は変わる）
+4. パイプの中身を読み終えた `sh` が EOF を受け取って終了する．PID 1 が終わったので，コンテナも停止する
+5. `--rm` を付けているので，停止したコンテナは自動で削除される
+
+パイプ・スクリプト・CI から入力を流し込むときは `-i`，手で中に入って作業するときは `-it`，と使い分けます．
+
+:::
+
+## docker exec コマンド
+
+::: {#cmd- .custom_command .blog-custom-border}
+### docker exec
+
+すでに起動中（Running）のコンテナの中で，プロセスを1つ追加で起動するコマンド．
+新しいコンテナは作らず，PID 1 の横に別のプロセスが並ぶ形になる．
+
+exec できるのは稼働中のコンテナだけなので，先に `docker ps` で対象のコンテナが `Up` になっているかを確認する．
+
+```bash
+docker run -d --name myrocky rockylinux:9 sleep infinity  # PID 1 を常駐させておく
+docker ps --filter name=myrocky                            # STATUS が Up ... なら稼働中
+docker exec -it myrocky /bin/bash                          # 中でシェルを開く
+```
+
+- `docker ps` は稼働中のコンテナだけを表示する．一覧に出てこない場合は停止しているので，`docker ps -a` で存在を確かめ，`docker start myrocky` で起動してから exec する
+- exec で開いたシェルは PID 1 ではないので，`exit` してもそのプロセスが終わるだけで，コンテナは止まらない
+- 停止中のコンテナには exec できない（`Error response from daemon: container … is not running`）
+
+:::
+
+[options]{.mini-section}
+
+`-i`・`-t` の意味は `docker run` と同じです．exec では「シェルに入るなら付ける，1回だけ実行して結果を見るなら付けない」と覚えておけば十分です．
+
+:::: {.no-border-top-table}
+
+| 指定 | 向いている場面 | 例 |
+| ---- | -------------- | -- |
+| なし | 1回だけ実行して結果を見るとき | `docker exec myrocky cat /etc/os-release` |
+| `-i` だけ | パイプやファイルから入力を流し込むとき | `docker exec -i myrocky bash < setup.sh` |
+| `-t` だけ | ほぼ使わない | — |
+| `-it` | シェルに入って対話的に作業するとき | `docker exec -it myrocky /bin/bash` |
+
+::::
+
+[run / start / exec の違い]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| コマンド | 何に対して | 新しいコンテナ | 動くプロセス | exit したとき |
+| -------- | ---------- | -------------- | ------------ | ------------- |
+| `docker run -it` | イメージ | 作る | PID 1（既定コマンド） | コンテナが停止する |
+| `docker start -ai` | 停止中のコンテナ | 作らない | PID 1 をもう一度起動する | コンテナが停止する |
+| `docker exec -it` | 実行中のコンテナ | 作らない | PID 1 とは別の，追加のプロセス | そのプロセスだけが終わる |
+
+::::
+
+## Appendix: よく使うコマンド
