@@ -1,0 +1,67 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.0cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    hdr/.style={draw=navy, fill=white, minimum height=1.0cm, minimum width=0.8cm,
+                font=\footnotesize, inner sep=2pt},
+    dat/.style={draw=navy, fill=aliceblue, minimum height=1.0cm, minimum width=1.6cm,
+                inner sep=2pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- 元のファイル ----
+  \node[block, minimum width=2.4cm] (f1) {a.csv};
+  \node[block, minimum width=2.4cm, below=3mm of f1] (f2) {b.csv};
+  \node[block, minimum width=2.4cm, below=3mm of f2] (f3) {img/c.png};
+  \node[zlabel] at ([yshift=2mm]f1.north) {元のファイル};
+
+  % ---- tar アーカイブ（まとめただけ） ----
+  \node[hdr, right=3.0cm of f2] (h1) {H};
+  \node[dat, right=0pt of h1] (d1) {a.csv};
+  \node[hdr, right=0pt of d1] (h2) {H};
+  \node[dat, right=0pt of h2] (d2) {b.csv};
+  \node[hdr, right=0pt of d2] (h3) {H};
+  \node[dat, right=0pt of h3] (d3) {c.png};
+  \node[hdr, right=0pt of d3, fill=lightgray, minimum width=1.1cm] (e) {終端};
+  \node[step] at ([yshift=1.0cm]$(h1.north)!0.5!(e.north)$) {Step 1　tar -c：まとめる};
+  \node[zlabel] at ([yshift=1mm]$(h1.north)!0.5!(e.north)$) {repo.tar（圧縮なし）};
+  \node[note, anchor=north] at ([yshift=-1mm]$(h1.south)!0.5!(e.south)$)
+    {H ＝ 512 バイトのヘッダ（名前・サイズ・権限など）．中身と交互に先頭から並ぶ};
+
+  % ファイル → アーカイブ
+  \coordinate (m) at ($(f2.east)+(1.0,0)$);
+  \draw[draw=navy] (f1.east) -| (m);
+  \draw[draw=navy] (f3.east) -| (m);
+  \draw[wire] (f2.east) -- (m) -- (h1.west);
+  \node[dot] at (m) {};
+
+  % ---- gzip で圧縮 ----
+  \coordinate (gl) at ($(h1.south west)+(0,-1.9)$);
+  \coordinate (gr) at ($(e.south east)+(0,-2.9)$);
+  \node[accent, fit=(gl)(gr), inner sep=0pt] (gz) {};
+  \node at (gz.center) {repo.tar.gz};
+  \coordinate (gtop) at ($(d2.south)!0.5!(h3.south)$);
+  \draw[wire] ([yshift=-0.55cm]gtop) -- (gtop |- gz.north)
+    node[midway, right, step] {Step 2　gzip（tar -z）：全体をまとめて圧縮};
+  \node[note, anchor=north] at ([yshift=-1mm]gz.south)
+    {圧縮はファイルごとではなくストリーム全体にかかる（-J なら xz，\texttt{-{}-zstd} なら zstd）};
+
+  % ---- 展開（逆向き） ----
+  \draw[->, draw=darkgray, dashed] (gz.west) -| (f3.south);
+  \node[sig, anchor=north west] at ([xshift=2mm, yshift=-1mm]f3.south |- gz.west)
+    {Step 3　tar -xzf：展開};
+\end{tikzpicture}

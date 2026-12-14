@@ -1,0 +1,266 @@
+---
+title: "tar コマンドの基本と git リポジトリのスナップショット"
+author: "Ryo Nakagami"
+date: "2026-12-11"
+date-modified: "2026-12-14"
+categories: [Linux, shell, git]
+listing_category: development
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+::: {.callout-note}
+## TL;DRs
+
+- `tar` は複数のファイルを1つにまとめるだけ
+- `tar` を実行しつつの圧縮は gzip / xz / zstd を `-z` / `-J` / `--zstd` で組み合わせる
+- tar.gz はアーカイブ全体をまとめて圧縮し，zip はファイルごとに圧縮して末尾に目次を置く
+- 大量のファイルの保存・転送やパイプには tar.gz，一部のファイルだけ取り出すなら zip が向く
+- git リポジトリを `.gitignore` を尊重して tar にするなら，コミット済みの状態は `git archive`，未コミットの変更も含めるなら `git stash create`，untracked のファイルまで含めるなら `git ls-files` + `tar` を使う
+
+:::
+
+## tar コマンドとは
+
+::: {#cmd- .custom_command .blog-custom-border}
+### tar コマンド
+
+- `tar` は**複数のファイルやディレクトリを1つのファイル（アーカイブ）にまとめる**コマンド
+- 名前は tape archive の略で，もともとは磁気テープへのバックアップ用
+
+```bash
+tar -czvf アーカイブ.tgz 対象ディレクトリ/   # アーカイブを作成し，gzip で圧縮する
+tar -xzvf アーカイブ.tgz                  # gzip で圧縮されたアーカイブを展開する
+```
+
+:::
+
+[3つの基本操作：作成・一覧・展開]{.mini-section}
+
+![tar の基本操作は作成（-c）・一覧（-t）・展開（-x）の3つ](figures/tar-ctx-modes.svg){width="100%" fig-align="center"}
+
+`tar` を実行するときは，何をするかを `c`（作成）・`t`（一覧）・`x`（展開）のどれか1つで必ず指定します．あわせて `f` でアーカイブのファイル名を指定するのが基本形です．
+
+:::: {.no-border-top-table}
+
+| オプション | 操作 | 内容 |
+|---|---|---|
+| `c` | 作成（create） | 指定したファイルやディレクトリを1つのアーカイブにまとめる |
+| `t` | 一覧（list） | アーカイブを展開せずに，パーミッション・所有者・サイズ・パスを一覧表示する（`-v` 付きの場合） |
+| `x` | 展開（extract） | アーカイブの中身を，元のディレクトリ構造のままカレントディレクトリ（`-C` 指定時はそのディレクトリ）に書き出す |
+: {tbl-colwidths="[20,30,50]"}
+
+::::
+
+[「まとめる」ことと「圧縮する」ことは別]{.mini-section}
+
+- `tar` 自体はまとめるだけ（`.tar`）
+- 圧縮はオプションで gzip / xz / zstd などを組み合わせる（`.tar.gz` / `.tgz`，`.tar.xz`，`.tar.zst`）
+
+![tar はファイルを1本に連結し，圧縮はその全体に対して別にかける](figures/tar-how-it-works.svg){width="100%" fig-align="center"}
+
+[よく使うオプション]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| オプション | 意味 |
+|---|---|
+| `-c` | 作成（create） |
+| `-x` | 展開（extract） |
+| `-t` | 中身の一覧（list） |
+| `-f FILE` | アーカイブのファイル名（`-` なら stdin/stdout） |
+| `-z` | gzip で圧縮・展開（正式な形 `.tar.gz`，短縮形 `.tgz`） |
+| `-j` | bzip2 で圧縮・展開（正式な形 `.tar.bz2`，短縮形 `.tbz2` / `.tbz`） |
+| `-J` | xz で圧縮・展開（正式な形 `.tar.xz`，短縮形 `.txz`） |
+| `--zstd` | zstd で圧縮・展開（正式な形 `.tar.zst`，短縮形 `.tzst`） |
+| `-v` | 処理中のファイルを表示 |
+| `-C DIR` | 指定したディレクトリに移動してから実行 |
+: {tbl-colwidths="[25,75]"}
+
+::::
+
+```bash
+tar -czf repo.tar.gz myrepo/      # 圧縮してまとめる
+tar -tzf repo.tar.gz              # 中身を確認
+tar -xzf repo.tar.gz -C /tmp/     # /tmp に展開
+```
+
+## zip・gzip とのちがい
+
+::: {.callout-note}
+### TL;DRs 
+
+- **gzip は「圧縮だけ」**
+- **tar は「まとめるだけ」**
+- **zip は「まとめる＋圧縮」を1つでやる**形式
+- `tar.gz` は `tar` でまとめたものを `gzip` で圧縮した組み合わせ
+
+
+:::
+
+![tar.gz はアーカイブ全体を1本として圧縮し，zip はファイルごとに圧縮して末尾に目次を置く](figures/targz-vs-zip.svg){width="100%" fig-align="center"}
+
+**tar.gz**：全ファイルを1本につなげてから，まとめて圧縮（solid 圧縮）
+
+- 似たファイルが大量にあると，ファイルをまたいで重複を見つけられるので圧縮率が上がりやすい
+- その代わり，中の1ファイルを取り出すにも先頭から順に解凍する必要がある
+
+**zip**：ファイルを1つずつ個別に圧縮し，末尾に「目次」（central directory）を置く
+
+- 目次があるので，任意の1ファイルをすぐ取り出せる
+- ファイルをまたいだ重複は使えないので，小さいファイルが大量にあると圧縮率は落ちやすい
+- 目次が末尾にある分，パイプで流しながら読み書きする用途には向かない
+
+### gzip 単体の性格
+
+```bash
+gzip data.csv        # data.csv が data.csv.gz に置き換わる（元ファイルは消える）
+gzip -k data.csv     # 元ファイルも残す
+gunzip data.csv.gz   # 解凍するだけ：data.csv.gz が data.csv に置き換わる（.gz は消える）
+gunzip repo.tar.gz   # 解凍はするが展開はしない：repo.tar が残るだけで，中のファイルは取り出されない
+```
+
+ディレクトリはまとめられないので，複数ファイルを扱うときは tar と組み合わせる，というのが分担です．
+
+### データサイエンスでの使い分け
+
+- **CSV 1本を圧縮する**なら `.csv.gz` が定番．pandas や polars でそのまま読める（`pd.read_csv("x.csv.gz")`）
+- **中の一部のファイルだけ読みたい**なら zip が便利．Python の `zipfile` で全体を展開せずに特定のファイルだけ開ける
+- **大量のファイルを丸ごと保存・転送する**なら tar.gz が向く．後述の `git archive | gcloud storage cp -` のようにパイプで直接アップロードできるのも tar 系の強み
+- **Windows の人に渡す**なら zip が無難（最近の Windows には tar も入っているが，ダブルクリックで開けるのは zip）
+
+ちなみに `git archive --format=zip` で zip も作れるので，渡す相手に合わせて形式を選べます．
+
+## git リポジトリを .gitignore を尊重しながら tar にする
+
+何を含めたいかによって3つの方法があります
+
+| 方法 | コミット済み | 未コミットの変更 | untracked の新規ファイル | ignore されたファイル |
+|---|---|---|---|---|
+| A. `git archive` | ○ | × | × | × |
+| B. `git archive` + `git stash create` | ○ | ○ | × | × |
+| C. `git ls-files` + `tar` | ○ | ○ | ○ | × |
+
+### A. コミット済みの状態だけ → `git archive`（基本はこれ）
+
+```bash
+git archive --format=tar.gz --prefix=myrepo/ \
+  -o myrepo-$(git rev-parse --short HEAD).tar.gz HEAD
+```
+
+- 追跡しているファイルだけが入るので，ignore されたもの（`data/`，`.venv/` など）や `.git/` は自然に除外される
+- `--prefix` を付けると，展開したときに `myrepo/` の下にまとまる
+- 追跡はしているが配布物には入れたくないファイルは，`.gitattributes` に `drafts/ export-ignore` のように書けば除外できる
+
+### B. コミット前の変更も含めたい → `git stash create`
+
+```bash
+git archive --format=tar.gz --prefix=myrepo/ \
+  -o myrepo-wip.tar.gz $(git stash create || echo HEAD)
+```
+
+`git stash create` は stash リストにも作業ツリーにも触れずに，今の変更を含んだ commit オブジェクトだけを作ります．そのため，追跡中ファイルへの未コミットの変更が入ります．ただし untracked の新規ファイルは入りません．
+
+### C. 作業ツリーそのまま（untracked も含め，ignore だけ除外）→ `git ls-files` + `tar`
+
+```bash
+git ls-files -z --cached --others --exclude-standard \
+  | xargs -0 -I{} sh -c 'test -e "{}" && printf "%s\0" "{}"' \
+  | tar --null -T - -czf myrepo-worktree.tar.gz
+```
+
+- `--others --exclude-standard` で「untracked だけど ignore はされていないファイル」も一覧に入る
+- 途中の `test -e` は必須．削除済みで未コミットのファイルも `--cached` の一覧に残るため，これがないと tar が `Cannot stat` で止まる（実際に試して確認）
+- `-z` と `--null` で区切りを NUL 文字にしているので，日本語やスペースを含むファイル名でも安全
+
+ファイル名に `git describe --always --dirty` を使うと，未コミットの変更が入っているスナップショットには `-dirty` が付くので，ひと目で区別できて便利です．
+
+## Appendix: 圧縮形式
+
+`tar` と組み合わせる圧縮コマンドは，それぞれ単体でも使えます．zip 以外は1ファイルを圧縮するだけのコマンドで，基本的には元ファイルを拡張子付きの圧縮ファイルに置き換えます（zip と zstd は元ファイルを残します）．
+
+| 形式 | 拡張子 | 圧縮 | 解凍 | tar のオプション | アルゴリズム |
+|---|---|---|---|---|---|
+| zip | `.zip` | `zip data.zip data.csv` | `unzip data.zip` | ー | Deflate |
+| compress | `.Z` | `compress data.csv` | `uncompress data.csv.Z`<br>`compress -d data.csv.Z` | `-Z` | LZW |
+| gzip | `.gz` | `gzip data.csv` | `gunzip data.csv.gz`<br>`gzip -d data.csv.gz` | `-z` | Deflate |
+| bzip2 | `.bz2` | `bzip2 data.csv` | `bunzip2 data.csv.bz2`<br>`bzip2 -d data.csv.bz2` | `-j` | BWT（ブロックソート） |
+| xz | `.xz` | `xz data.csv` | `unxz data.csv.xz`<br>`xz -d data.csv.xz` | `-J` | LZMA2 |
+| zstd | `.zst` | `zstd data.csv` | `unzstd data.csv.zst`<br>`zstd -d data.csv.zst` | `--zstd` | Zstandard |
+
+- zip でディレクトリをまとめるときは `zip -r data.zip data/` のように `-r` を付ける
+- compress は今の Linux にはほぼ入っていない（Debian / Ubuntu では `ncompress` パッケージ）．`.Z` は古いアーカイブで見かける程度
+
+### 圧縮率の比較
+
+圧縮率の高さは **compress < zip ≈ gzip < bzip2（< xz）** の順です．zip と gzip は同じ Deflate アルゴリズムを使っているので，圧縮率はほぼ同じになります．
+
+このブログの記事テキストをつなげたもの（3.4 MB）と，ランダムに生成した CSV（8.1 MB）で試した結果は次のとおりです．数値は「圧縮後のサイズ ÷ 元のサイズ」で，小さいほどよく縮んでいます．
+
+| 形式 | テキスト（3.4 MB） | CSV（8.1 MB） | CSV の解凍時間 |
+|---|---|---|---|
+| compress | 51.6% | 31.8% | ー |
+| zip `-9` | 30.7% | 30.6% | ー |
+| gzip `-9` | 30.7% | 30.6% | 0.03 秒 |
+| bzip2 `-9` | 23.8% | 22.2% | 0.15 秒 |
+| xz `-6`（既定） | 23.0% | 21.3% | 0.08 秒 |
+| zstd `-3`（既定） | 30.3% | 34.0% | 0.01 秒 |
+| zstd `-19` | 23.6% | 25.9% | 0.01 秒 |
+
+手元に `compress` コマンドが無かったため，compress の値は同じ LZW（最大16ビット）を Python で実装して見積もったものです．
+
+### bzip2 のほうが縮むのに .gz をよく見る理由
+
+- **解凍が速い**：上の CSV では bzip2 の解凍に gzip の約5倍かかった．データは書く回数より読む回数のほうが多いので，解凍の速さが効く
+- **どこでも使える**：gzip は Unix 系 OS にほぼ必ず入っている．HTTP の `Content-Encoding: gzip`，Python 標準ライブラリの `gzip`，BigQuery の CSV / JSON の読み込み（圧縮は gzip のみ対応）など，gzip を前提にした仕組みが多い
+- **先に定着した**：gzip（1992年）は，LZW の特許問題を抱えていた compress の代わりとして広まった．bzip2（1996年）が登場した頃には，`.tar.gz` がすでに配布の標準になっていた
+- **圧縮率を求めるなら xz，速さを求めるなら zstd**：bzip2 は「gzip よりは縮むが遅い」という中途半端な位置になった．Linux カーネルの配布も `.tar.bz2` をやめて `.tar.xz` に移っている
+
+::: {#exm- .custom_problem }
+### logrotate.conf
+
+ログのローテーション設定 `/etc/logrotate.conf` には，Ubuntu の既定で次のように `compress` がコメントアウトされた状態で入っています．
+
+```bash
+weekly        # 週1回ローテーションする
+rotate 4      # 古いログを4世代残す
+create        # ローテーション後に空のログファイルを作り直す
+
+# uncomment this if you want your log files compressed
+#compress     # 先頭の # を外すと有効になる
+```
+
+- `compress` のコメントアウトを外すと，ローテーションで退避された古いログが gzip で圧縮され，`.gz` が付く
+- 圧縮コマンドの既定は gzip で，`compresscmd` で xz などに変えられる
+- `/etc/logrotate.d/` の個別設定（`rsyslog` など）にはもともと `compress` が書かれているので，`/var/log/syslog.2.gz` のようにすでに `.gz` になっているログもある
+
+:::
+***
+
+
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: アーカイブファイル (archive file)
+    description: |
+      複数のファイルやディレクトリを，中身に加えてファイル名・ディレクトリ構造・パーミッション・更新日時などのメタデータごと1つにまとめたファイル．`.tar` はまとめるだけで圧縮はしない．`.zip` はまとめると同時にファイルごとに圧縮する．`.tar.gz` などは，アーカイブを作ったあとで全体を圧縮したもの．
+
+  - def: gunzip
+    description: |
+      gzip で圧縮された `.gz` ファイルを解凍するコマンド．`gzip -d` と同じ動作で，多くの環境では中身が `gzip -d` を呼ぶだけのスクリプトになっている．既定では `data.csv.gz` が `data.csv` に置き換わり，`.gz` は消える（残したいときは `-k`）．`.tgz` を渡すと `.tar` になるだけで，中のファイルは取り出されない．
+```
+
+:::
+
+References
+----------
+- [tarとは？](../2026-06-18-speedtest-cli/index.qmd#appendix-tar%E3%81%A8%E3%81%AF)
