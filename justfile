@@ -257,3 +257,35 @@ add *paths:
       exit 1
     fi
     git agent-commit --rule docs/COMMITRULES.md --exclude '*.svg' --exclude '*.png'
+
+[doc("辞書ファイルをエディタで開く")]
+open target="":
+    #!/usr/bin/env bash
+    # Usage: just open <target>
+    #
+    # dictionary/ 配下の辞書ファイルをエディタで開きます。
+    # VS Code の統合ターミナルでは code，それ以外では $VISUAL / $EDITOR で開きます。
+    #
+    # Arguments:
+    #   target  開く辞書の種類
+    #             dictionary | dict    dictionary/dictionary.yml
+    #             number | numbers     dictionary/magic_numbers.yml
+    #
+    # Examples:
+    #   just open dict
+    #   just open numbers
+    set -euo pipefail
+    case "{{target}}" in
+      dictionary|dict) file="dictionary/dictionary.yml" ;;
+      number|numbers)  file="dictionary/magic_numbers.yml" ;;
+      ""|-h|--help|help)
+        exec "{{just_executable()}}" --justfile "{{justfile()}}" help open ;;
+      *)
+        echo "error: unknown target: {{target}}（dictionary|dict|number|numbers）" >&2
+        exit 1 ;;
+    esac
+    path="{{justfile_directory()}}/$file"
+    if [[ "${TERM_PROGRAM:-}" == "vscode" ]] && command -v code >/dev/null; then
+      exec code "$path"
+    fi
+    exec "${VISUAL:-${EDITOR:-xdg-open}}" "$path"
