@@ -1,0 +1,130 @@
+---
+title: "`/etc/resolv.conf` の `127.0.0.53` とは何か"
+author: "Ryo Nakagami"
+date: "2026-11-15"
+date-modified: "2026-12-15"
+categories: [network]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- `127.0.0.53` は，自分のマシンの中で動いている DNS の中継役（systemd-resolved のスタブリゾルバ）のアドレス．
+- アプリは `127.0.0.53` に問い合わせ，systemd-resolved が `/etc/hosts`・キャッシュ・ドメインごとの DNS サーバへ振り分ける
+- 本当の問い合わせ先は `resolvectl status` で確認する
+- `/etc/resolv.conf` は自動生成されるので直接編集しない．コンテナ内の `127.0.0.53` はコンテナ自身を指す
+
+:::
+
+
+## `/etc/resolv.conf` に書かれている内容
+
+::: {#def- .custom_problem .blog-custom-border}
+### `/etc/resolv.conf`
+
+- DNSクライアントホスト上で，問い合わせるDNSサーバーを指定するファイル
+
+:::
+
+DNS クライアントは `/etc/resolv.conf` に書かれた DNS サーバーに問い合わせ，DNS サーバーがルートサーバーから順に階層をたどって答えを見つけます．
+
+![DNS クライアントは DNS サーバーに1回問い合わせるだけで，階層をたどるのは DNS サーバーの仕事](figures/dns-resolution-flow.svg){width="100%" fig-align="center"}
+
+1. DNS クライアント（アプリ）は `/etc/resolv.conf` の `nameserver` を読み，その DNS サーバーに「`www.example.com` の IP アドレスは？」と問い合わせる（①）
+2. DNS サーバー（フルリゾルバ）はキャッシュに答えがなければ，ルートサーバーに問い合わせる．ルートサーバーは「`.com` は TLD サーバーへ」と返す（②③）
+3. 同じように TLD サーバー，`example.com` の権威サーバーへと順に問い合わせ，IP アドレスを得る（④〜⑦）
+4. DNS サーバーは答えをキャッシュし，DNS クライアントに返す（⑧）
+
+クライアントが「最終的な答えをちょうだい」と頼む①⑧を**再帰問い合わせ**，DNS サーバーが階層を1段ずつたどる②〜⑦を**反復問い合わせ**と呼びます．
+
+[ `/etc/resolv.conf` の記載内容]{.mini-section}
+
+Ubuntu など systemd-resolved を使う環境で `/etc/resolv.conf` を開くと，次のような内容になっています．
+
+```{.bash filename="/etc/resolv.conf"}
+nameserver 127.0.0.53
+options edns0 trust-ad
+search tailxxxxx.ts.net
+```
+
+`nameserver 127.0.0.53` は，自分のマシンの中で動いている DNS の中継役（systemd-resolved のスタブリゾルバ）のアドレスです．
+
+[ なぜ `127.0.0.53` なのか ]{.mini-section}
+
+`127.0.0.0/8` はすべて自分自身を指すループバックアドレスです．
+`127.0.0.1` の 53 番ポートは dnsmasq など別の DNS サーバが使うことがあるため，衝突しないように `127.0.0.53` が使われています．
+末尾の `53` は，DNS のポート番号にちなんだものです．
+
+
+## 名前解決の流れ
+
+![systemd-resolved による名前解決の流れ](figures/stub-resolver-flow.svg){width="100%" fig-align="center"}
+
+1. アプリは `/etc/resolv.conf` を見て，`127.0.0.53`（systemd-resolved）に問い合わせる
+2. `/etc/hosts` やキャッシュにあれば，systemd-resolved がその場で答える
+3. なければドメインに応じて転送する
+   - `*.ts.net` → Tailscale の DNS（通常 `100.100.100.100`）
+   - その他 → ルータや ISP などの DNS サーバ
+
+### 「キャッシュにあれば」とは
+
+DNS サーバーは，一度調べた答え（`www.example.com` → `203.0.113.10` など）をしばらく覚えておきます．
+これがキャッシュです．
+覚えておく期間は，権威サーバーが答えごとに付ける **TTL**（Time To Live，秒単位）で決まります．
+「キャッシュにあれば」とは，TTL が切れる前に同じ名前がもう一度問い合わせられた場合を指します．
+
+| 状況 | DNS サーバーの動き |
+|---|---|
+| キャッシュにない（初回，または TTL 切れ） | ルート → TLD → 権威サーバーと階層をたどる（②〜⑦） |
+| キャッシュにある（TTL 内の再問い合わせ） | 階層をたどらず，覚えている答えをすぐ返す（①→⑧） |
+
+キャッシュされるのは最終的な IP アドレスだけではありません．
+「`.com` の担当はこの TLD サーバー」といった途中の答えも覚えておくので，ルートサーバーまで問い合わせることはめったにありません．
+
+[キャッシュは何段にもある]{.mini-section}
+
+キャッシュを持つのはフルリゾルバだけではありません．
+Ubuntu では，手元の systemd-resolved もキャッシュを持っています．
+
+- 手元の systemd-resolved（`127.0.0.53`）のキャッシュ
+- 問い合わせ先のフルリゾルバのキャッシュ
+
+どちらのキャッシュもファイルではなくメモリ上にあり，再起動すると消えます．
+手元の中身は `resolvectl show-cache` で確認できます．
+
+[副作用：変更がすぐには反映されない]{.mini-section}
+
+権威サーバー側で IP アドレスを変更しても，各段のキャッシュには古い答えが TTL 切れまで残ります．
+手元のキャッシュだけなら，次のコマンドで消せます．
+
+```bash
+resolvectl flush-caches        # systemd-resolved のキャッシュを消す
+resolvectl statistics          # キャッシュの件数やヒット数を確認する
+```
+
+フルリゾルバ側のキャッシュは手元からは消せないので，TTL が切れるのを待つことになります．
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: DNSクライアント (DNS client)
+    description: |
+      DNS サーバーに名前解決を問い合わせる側のホスト，またはその上で問い合わせを行うソフトウェア（リゾルバ）のこと．問い合わせ先の DNS サーバーは `/etc/resolv.conf` の `nameserver` 行で指定する．systemd-resolved はアプリから見れば DNS サーバー（`127.0.0.53`）だが，上流の DNS サーバーから見れば DNS クライアントとして振る舞う．問い合わせを受けて答える側のフルリゾルバや権威サーバーと対になる用語．
+```
+
+:::
+
+References
+----------
+- [２つの名前解決方法: `/etc/hosts` と DNS](../2026-11-14-etc-hosts-vs-dns-name-resolution/index.qmd)

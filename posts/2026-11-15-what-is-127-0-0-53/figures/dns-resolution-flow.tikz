@@ -1,0 +1,73 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    num/.style={font=\footnotesize\bfseries, text=azureblue, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- DNS クライアント ----
+  \node[block, minimum width=3.4cm] (cli) at (0,0) {アプリ\\[1pt]{\footnotesize スタブリゾルバ}};
+  \node[ext, minimum width=3.4cm] (conf) at (0,-2.7)
+    {\texttt{/etc/resolv.conf}\\[1pt]{\footnotesize\texttt{nameserver 203.0.113.53}}};
+  \draw[->, draw=darkgray, dashed] (conf) -- node[midway, right, sig] {問い合わせ先を読む} (cli);
+
+  % ---- DNS サーバー（フルリゾルバ）----
+  \node[accent, minimum width=3.4cm, minimum height=1.8cm] (res) at (8.0,0)
+    {DNS サーバー\\[1pt]{\footnotesize フルリゾルバ}\\[1pt]{\footnotesize 203.0.113.53}};
+  \node[sig, anchor=south east] at ($(res.north west)+(0,0.15)$) {答えを TTL の間キャッシュ};
+
+  % ---- 権威サーバー群 ----
+  \node[block, minimum width=3.6cm] (root) at (14.4,2.9) {ルートサーバー\\[1pt]{\footnotesize 「.」}};
+  \node[block, minimum width=3.6cm] (tld)  at (14.4,0)   {TLD サーバー\\[1pt]{\footnotesize 「.com」}};
+  \node[block, minimum width=3.6cm] (auth) at (14.4,-2.9) {権威サーバー\\[1pt]{\footnotesize 「example.com」}};
+
+  \node[note, right=3mm of root] {\textcolor{azureblue}{\textbf{③}} .com は\\TLD サーバーへ};
+  \node[note, right=3mm of tld]  {\textcolor{azureblue}{\textbf{⑤}} example.com は\\権威サーバーへ};
+  \node[note, right=3mm of auth] {\textcolor{azureblue}{\textbf{⑦}} 203.0.113.10};
+
+  % ① ⑧ 再帰問い合わせ
+  \draw[wire] ([yshift=2.5mm]cli.east) -- node[midway, above, sig]
+      {\textcolor{azureblue}{\textbf{①}} www.example.com の IP は？} ([yshift=2.5mm]cli.east -| res.west);
+  \draw[wire] ([yshift=-2.5mm]cli.east -| res.west) -- node[midway, below, sig]
+      {\textcolor{azureblue}{\textbf{⑧}} 203.0.113.10} ([yshift=-2.5mm]cli.east);
+  \node[sig, font=\footnotesize\bfseries] at ($(cli.east)!0.5!(res.west)+(0,-1.0)$) {再帰問い合わせ};
+
+  % ②③ ルート
+  \draw[wire] ([xshift=-2.5mm]res.north) |- node[pos=0.75, above, num] {②} ([yshift=2.5mm]root.west);
+  \draw[wire] ([yshift=-2.5mm]root.west) -| node[pos=0.25, below, num] {③} ([xshift=2.5mm]res.north);
+  % ④⑤ TLD
+  \draw[wire] ([yshift=2.5mm]res.east) -- node[midway, above, num] {④} ([yshift=2.5mm]res.east -| tld.west);
+  \draw[wire] ([yshift=-2.5mm]res.east -| tld.west) -- node[midway, below, num] {⑤} ([yshift=-2.5mm]res.east);
+  % ⑥⑦ 権威
+  \draw[wire] ([xshift=-2.5mm]res.south) |- node[pos=0.75, below, num] {⑥} ([yshift=-2.5mm]auth.west);
+  \draw[wire] ([yshift=2.5mm]auth.west) -| node[pos=0.25, above, num] {⑦} ([xshift=2.5mm]res.south);
+  \node[sig, font=\footnotesize\bfseries] at ($(res.east)!0.5!(tld.west)+(0,-1.0)$) {反復問い合わせ};
+
+  % ゾーン
+  \coordinate (ztop) at ($(root.north)+(0,0.1)$);
+  \coordinate (zbot) at ($(auth.south)+(0,-0.1)$);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(cli)(conf)] (zcli) {};
+    \node[zone, fit=(root)(tld)(auth)] (zauth) {};
+  \end{scope}
+  \node[zlabel] at (zcli.north) {DNS クライアント};
+  \node[zlabel] at (zauth.north) {名前空間の階層をたどる};
+\end{tikzpicture}

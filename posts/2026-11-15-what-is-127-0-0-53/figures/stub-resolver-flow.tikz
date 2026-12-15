@@ -1,0 +1,57 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={->, draw=navy},
+  ]
+  % 自分のマシンの中
+  \node[block, minimum width=3.0cm] (app) at (0,0)
+    {アプリ\\[1pt]{\footnotesize \texttt{curl}，\texttt{ssh} など}};
+  \node[accent, minimum width=3.4cm] (resolved) at (7.0,0)
+    {\textbf{systemd-resolved}\\[1pt]{\footnotesize \texttt{127.0.0.53:53}}};
+  \node[block, minimum width=3.4cm] (cache) at (7.0,2.4)
+    {\texttt{/etc/hosts}・キャッシュ};
+
+  % 外部の DNS サーバ
+  \node[block, minimum width=4.0cm] (ts) at (14.2,1.3)
+    {Tailscale の DNS\\[1pt]{\footnotesize 通常 \texttt{100.100.100.100}}};
+  \node[block, minimum width=4.0cm] (isp) at (14.2,-1.3)
+    {ルータ・ISP などの DNS\\[1pt]{\footnotesize DHCP・netplan で設定}};
+
+  % アプリ → スタブリゾルバ
+  \draw[wire] (app) -- node[midway, above, sig] {\texttt{/etc/resolv.conf} を見て}
+                       node[midway, below, sig] {問い合わせ} (resolved);
+
+  % まず手元で答えられるか
+  \draw[wire] (resolved) -- node[midway, right, sig] {あれば即答} (cache);
+
+  % 転送先の振り分け
+  \coordinate (split) at ($(resolved.east)+(1.3,0)$);
+  \draw[navy] (resolved.east) -- (split);
+  \node[dot] at (split) {};
+  \draw[wire] (split) |- node[pos=0.75, above, sig] {\texttt{*.ts.net}} (ts.west);
+  \draw[wire] (split) |- node[pos=0.75, below, sig] {その他} (isp.west);
+
+  % ゾーン
+  \begin{scope}[on background layer]
+    \node[zone, fit=(app)(resolved)(cache)] (host) {};
+  \end{scope}
+  \node[zlabel] at (host.north) {自分のマシン（ループバック \texttt{127.0.0.0/8}）};
+\end{tikzpicture}

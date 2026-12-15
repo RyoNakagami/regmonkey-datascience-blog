@@ -1,0 +1,257 @@
+---
+title: "２つの名前解決方法: `/etc/hosts` と DNS"
+author: "Ryo Nakagami"
+date: "2026-11-14"
+date-modified: "2026-12-15"
+categories: [network, Linux]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- `/etc/hosts` も DNS も「名前 → IPアドレス」を引く仕組み
+  - `/etc/hosts` はそのマシンだけに効く手書きの対応表
+  - DNS はネットワーク越しに問い合わせる分散データベース
+- Linux（glibc）では `/etc/nsswitch.conf` の `hosts: files dns` に従い，**まず `/etc/hosts`，見つからなければ DNS** の順に引く
+- `getent hosts` はアプリと同じ経路で名前解決し，結果を表示する
+- 基本は DNS．「このマシンだけ」「一時的に」「DNS なしでも」のどれかに当てはまるときだけ `/etc/hosts` を使う
+
+:::
+
+
+## 名前解決
+
+::: {#def- .custom_problem .blog-custom-border}
+### 名前解決
+
+ホスト名・ドメイン名と IP アドレスを相互に変換する処理を**名前解決**（name resolution）という．
+変換の向きによって次の2つに分ける．
+
+- **正引き**：名前から IP アドレスを求める（`www.example.com` → `203.0.113.10`）
+- **逆引き**：IP アドレスから名前を求める（`203.0.113.10` → `www.example.com`）
+
+名前解決を行うソフトウェアを**リゾルバ**（resolver）と呼ぶ．
+
+:::
+
+![人間は名前で通信相手を指定し，TCP/IP は IP アドレスで識別するので，両者を名前解決で変換する](figures/name-resolution-concept.svg){width="100%" fig-align="center"}
+
+
+TCP/IPネットワークでは，ネットワーク上のコンピューターを識別するためにIPアドレスを利用します．
+IPアドレスのままだと人間にとって認識しづらいので，コンピューターにはホスト名・ドメイン名を設定し，この名前で通信相手を指定できるようにしています．
+
+この，「名前 と IPアドレスを相互に変換する」ことを名前解決といいます．
+
+
+[ `/etc/hosts` と DNS ]{.mini-section}
+
+::: {.callout-note}
+### `/etc/hosts` と DNS 
+
+- `/etc/hosts` と DNS は，どちらも「名前 → IPアドレス」を引く仕組み
+- `/etc/hosts` はそのマシンだけに効く手書きの対応表
+- DNS はネットワーク越しに問い合わせる分散データベース．
+
+通常は `/etc/hosts` が先に参照され，そこで見つかれば DNS には問い合わせません．
+
+:::
+
+
+:::: {.no-border-top-table}
+
+| 観点 | `/etc/hosts` | DNS |
+|---|---|---|
+| 有効範囲 | そのマシンのみ | その DNS サーバを参照する全クライアント |
+| 管理 | 各マシンで手動編集（root 権限） | 権威サーバで一元管理 |
+| 通信 | 不要（ファイルを読むだけ） | 必要（キャッシュがあれば省略） |
+| 変更の反映 | ほぼ即時 | 古いキャッシュが TTL 切れまで残る |
+| 扱える情報 | 名前と IP の対応（別名も可） | A/AAAA，CNAME，MX，TXT，SRV など |
+| ワイルドカード | 不可 | 可（`*.example.com`） |
+| 障害要因 | 記述ミス，更新漏れ | サーバ障害，ネットワーク断，設定ミス |
+| 規模 | 数台〜十数台が限度 | インターネット全体 |
+
+::::
+
+[名前解決の仕組み]{.mini-section}
+
+アプリが `curl https://www.example.com/` のように名前で接続しようとすると，名前は次の経路で IP アドレスに変換されます．
+
+![アプリは NSS 経由で `/etc/hosts` → DNS の順に引き，`dig` は DNS サーバへ直接問い合わせる](figures/name-resolution-flow.svg){width="100%" fig-align="center"}
+
+1. アプリは `getaddrinfo()` などの glibc の関数を呼ぶ
+2. glibc は NSS（Name Service Switch）の設定 `/etc/nsswitch.conf` を読み，どの情報源をどの順番で使うかを決める
+3. `files`（= `/etc/hosts`）で見つかれば，その IP アドレスを返して終わる
+4. 見つからなければ `dns` に進み，`/etc/resolv.conf` に書かれた DNS サーバに問い合わせる
+5. スタブリゾルバはフルリゾルバに問い合わせ，フルリゾルバはキャッシュに無ければルート → TLD → 権威サーバの順に辿って答えを得る
+
+[参照順序は `/etc/nsswitch.conf` で決まる]{.mini-section}
+
+```bash
+hosts: files dns
+```
+
+- `files` が `/etc/hosts` のことで，左から順に試します．
+- `/etc/hosts` は「DNS より先に見られる上書き用の対応表」として働く，というのがポイント
+
+## `/etc/hosts` が参照されるケース
+
+次の条件をすべて満たすと，DNS より前に `/etc/hosts` の内容が使われます．
+
+- 名前解決を glibc の NSS 経由（`getaddrinfo()` / `gethostbyname()`）で行っている
+- `/etc/nsswitch.conf` の `hosts:` 行で `files` が `dns` より前にある（既定はこの順）
+- 引こうとしている名前が `/etc/hosts` に書かれている
+
+[具体例]{.mini-section}
+
+- `curl`，`ssh`，`ping`，`git`，Python の `socket` や `requests` など，ふつうのアプリケーションからの接続
+- `getent hosts example.com` での確認（アプリと同じ経路をたどるコマンド）
+- `localhost` や自ホスト名の解決．`127.0.0.1 localhost` は `/etc/hosts` に書かれているので，DNS が止まっていても引ける
+
+```bash
+getent hosts example.com   # アプリと同じ経路（/etc/hosts を含む）
+```
+
+## DNS が参照されるケース
+
+逆に，次のどれかに当てはまると `/etc/hosts` は使われず，DNS の答えが使われます．
+
+- **`/etc/hosts` に名前が書かれていない**：ほとんどの名前解決はこれ．`files` で見つからないので `dns` に進む
+- **NSS を通らないツールで引いている**：`dig`，`nslookup`，`host` は DNS サーバに直接問い合わせる
+- **別のマシンから引いている**：`/etc/hosts` はそのマシンにしか効かない．同じネットワークのほかの PC，CI ランナー，Docker コンテナ（コンテナは自分専用の `/etc/hosts` を持つ）からはホスト側の記載は見えない
+
+[`dig` と `getent` の結果が違うとき]{.mini-section}
+
+確認するコマンドによって，見ている経路が違う点に注意が必要です．
+
+```bash
+getent hosts example.com   # アプリと同じ経路（/etc/hosts を含む）
+dig example.com            # DNSサーバに直接問い合わせる
+```
+
+「`dig` の結果は正しいのに，アプリは違う IP につながる」なら，まず `/etc/hosts` を疑います．
+ただし，上のとおり systemd-resolved は `/etc/hosts` の内容も返すため，純粋な DNS の結果を見るには次のように外部サーバを指定します．
+
+```bash
+dig @1.1.1.1 example.com
+```
+
+## `/etc/hosts` をわざわざ設定するケース
+
+::: {.callout-note}
+## ルール：基本は DNS．次のどれかに当てはまるときだけ `/etc/hosts`
+
+1. **このマシンだけ**：ほかの利用者やマシンには影響させず，自分の環境でだけ名前の向き先を変えたい
+2. **一時的に**：検証や移行作業の間だけ有効にして，終わったら消す
+3. **DNS なしでも**：DNS サーバが無い，または DNS に依存させたくない通信で名前を引きたい
+
+書くときは，理由と日付をコメントで残しておくと消し忘れを防げます．
+
+:::
+
+以下はこのルールに当てはまる典型例です．
+
+::: {#exm- .custom_problem }
+### DNS 切り替え前の動作確認（このマシンだけ・一時的に）
+
+サーバ移行時に，自分のマシンだけ本番ドメインを新サーバに向けます．
+IP 直打ちと違い，Host ヘッダや TLS の SNI も本番と同じ条件で試せます．
+
+```bash
+# 2026-11-14 新サーバ移行の事前確認．DNS 切り替え後に削除
+203.0.113.10  www.example.com
+```
+
+![DNS を切り替える前に，自分の PC だけ新サーバへ向ける](figures/migration-check.svg){width="100%" fig-align="center"}
+
+:::
+
+::: {#exm- .custom_problem }
+### ローカル開発（このマシンだけ）
+
+`127.0.0.1 myapp.test` のようにして，Cookie のドメインやバーチャルホストの挙動を確認します．
+`.local` は mDNS と衝突するので，予約済みの `.test` が無難です．
+
+```bash
+127.0.0.1  myapp.test api.myapp.test
+```
+
+:::
+
+::: {#exm- .custom_problem }
+### DNS に依存したくない通信（DNS なしでも）
+
+起動直後に必要な `localhost` や自ホスト名，DNS 障害時にも互いを見つけたいクラスタのノードなどです．
+
+```bash
+127.0.0.1    localhost
+192.168.10.11  node1
+192.168.10.12  node2
+```
+
+:::
+
+::: {#exm- .custom_problem }
+### 踏み台サーバー経由で社内の名前を引く（このマシンだけ）
+
+`ssh -D 1080` で踏み台サーバーを SOCKS プロキシにすると，手元のアプリから踏み台の先にある社内ネットワークへ接続できます．
+このとき名前を引くのが手元のマシンか踏み台かは，クライアント側の SOCKS の指定で決まります．
+
+| 指定（curl の場合） | 名前を引く場所 | 参照される対応表・DNS |
+|---|---|---|
+| `socks5h://` / `--socks5-hostname` | 踏み台 | 踏み台の `/etc/hosts` → 踏み台が使う社内 DNS |
+| `socks5://` / `--socks5` | 手元のマシン | 手元の `/etc/hosts` → 手元の DNS |
+
+```bash
+# 踏み台を SOCKS プロキシにする（-N：リモートでコマンドを実行しない）
+ssh -N -D 1080 bastion
+
+# 踏み台で名前解決 → 社内 DNS の名前を引ける
+curl -x socks5h://localhost:1080 http://wiki.corp.internal/
+
+# 手元で名前解決 → 手元の DNS は社内の名前を知らないので失敗する
+curl -x socks5://localhost:1080 http://wiki.corp.internal/
+```
+
+基本は `socks5h` を使い，名前解決も踏み台に任せます．
+アプリが手元での名前解決にしか対応していない場合は，手元の `/etc/hosts` に社内の IP アドレスを書きます．
+手元から `10.0.0.30` へ直接は届きませんが，接続そのものは SOCKS プロキシ経由で踏み台から行われるので，名前さえ引ければつながります．
+
+```bash
+# 2026-12-15 踏み台（ssh -D 1080）経由で社内 wiki を見るため．使い終わったら削除
+10.0.0.30  wiki.corp.internal
+```
+
+:::
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: ssh -D 1080 (動的ポートフォワーディング)
+    description: |
+      SSH の動的ポートフォワーディング．手元の 1080 番ポートで SOCKS プロキシを起動し，そこに来た接続を SSH 接続先（踏み台）から目的のホストへ中継する．転送先はアプリが接続ごとに指定するので，転送先を1つに固定する `-L` と違い，踏み台の先にある複数のホストへ使い回せる．`-N` を付けるとリモートでコマンドを実行せず，転送だけを行う．1080 は SOCKS の慣習的なポート番号．
+
+  - def: ネームサービススイッチ (NSS, Name Service Switch)
+    description: |
+      glibc が名前情報（ホスト名，ユーザー，グループなど）をどの情報源から，どの順で引くかを切り替える仕組み．設定は `/etc/nsswitch.conf` に書き，`hosts: files dns` なら `/etc/hosts` → DNS の順に引く．`getaddrinfo()` など glibc の名前解決関数はこの設定に従う．
+
+  - def: getent hosts
+    description: |
+      NSS を通してホスト名を引くコマンド．アプリと同じ経路（`/etc/nsswitch.conf` に従い `/etc/hosts` → DNS）で解決した結果を表示する．「アプリから見てその名前がどの IP アドレスになるか」を確かめるのに使う．`dig` や `nslookup` は NSS を通らず DNS サーバに直接問い合わせる点が異なる．
+```
+
+:::
+
+
+References
+----------
+- [`/etc/resolv.conf` の `127.0.0.53` は何者か？](../2026-11-15-what-is-127-0-0-53/index.qmd)

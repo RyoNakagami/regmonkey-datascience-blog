@@ -1,0 +1,62 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=1.1cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- ローカルマシン ----
+  \node[block, minimum width=2.9cm] (app) at (0,0) {アプリ\\[1pt]{\footnotesize curl / ssh / ブラウザ}};
+  \node[block, minimum width=3.0cm] (nss) at (4.4,0) {\texttt{getaddrinfo()}\\[1pt]{\footnotesize glibc の NSS}};
+  \node[note, below=2mm of nss] (nssnote) {\texttt{/etc/nsswitch.conf}\\\texttt{hosts: files dns}};
+
+  \node[accent, minimum width=3.4cm] (hosts) at (10.6,1.7) {\texttt{/etc/hosts}\\[1pt]{\footnotesize 手書きの対応表}};
+  \node[block, minimum width=3.4cm] (stub) at (10.6,-1.7) {スタブリゾルバ\\[1pt]{\footnotesize systemd-resolved 127.0.0.53}};
+
+  \node[ext, minimum width=2.9cm] (dig) at (0,-3.6) {\texttt{dig} / \texttt{nslookup}};
+
+  % ---- ネットワーク ----
+  \node[block, minimum width=3.2cm] (full) at (16.8,-1.7) {フルリゾルバ\\[1pt]{\footnotesize 社内・ISP・1.1.1.1 など}};
+  \node[block, minimum width=3.2cm] (auth) at (16.8,1.7) {権威サーバ\\[1pt]{\footnotesize ルート → TLD → example.com}};
+
+  % 配線
+  \draw[wire] (app) -- node[midway, above, sig] {名前} (nss);
+  \draw[wire] (nss.east) -- ++(0.8,0) |- node[pos=0.75, above, sig] {① files} (hosts.west);
+  \draw[wire] ($(nss.east)+(0.8,0)$) |- node[pos=0.75, above, sig] {② dns} node[pos=0.75, below, sig] {①に無いとき} (stub.west);
+  \draw[wire] (stub) -- node[midway, above, sig] {問い合わせ} (full);
+  \draw[wire] (full) -- node[midway, right, sig, align=left] {キャッシュに\\無いときだけ} (auth);
+  \coordinate (digin) at ($(stub.south west)!0.2!(stub.south east)$);
+  \draw[wire, draw=darkgray, dashed] (dig.east) -| node[pos=0.25, below, sig] {NSS を通らず直接問い合わせ} (digin);
+  \node[note, anchor=north west, align=left] (rsnote) at ($(stub.south)+(-0.7,-0.15)$) {※ resolved は\\\texttt{/etc/hosts} も返す};
+
+  \node[note, below=2mm of hosts] {見つかれば DNS へは行かない};
+  \node[note, below=2mm of full] {答えを TTL の間キャッシュ};
+
+  % ゾーン
+  \coordinate (ztop) at ($(hosts.north)+(0,0.25)$);
+  \coordinate (zbot) at ($(dig.south)+(0,-0.15)$);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(app)(nss)(hosts)(stub)(dig)(rsnote)(app |- ztop)(app |- zbot)] (zlocal) {};
+    \node[zone, fit=(full)(auth)(full |- ztop)(full |- zbot)] (znet) {};
+  \end{scope}
+  \node[zlabel] at (zlocal.north) {このマシンの中};
+  \node[zlabel] at (znet.north) {ネットワークの向こう};
+\end{tikzpicture}
