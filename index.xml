@@ -10,7 +10,427 @@
 <atom:link href="https://ryonakagami.github.io/regmonkey-datascience-blog/index.xml" rel="self" type="application/rss+xml"/>
 <description>日々の徒然勉強日記</description>
 <generator>quarto-1.11.9</generator>
-<lastBuildDate>Sat, 12 Dec 2026 00:00:00 GMT</lastBuildDate>
+<lastBuildDate>Tue, 15 Dec 2026 00:00:00 GMT</lastBuildDate>
+<item>
+  <title>手動ダウンロードした deb ファイルのバージョンを確認する</title>
+  <dc:creator>Ryo Nakagami</dc:creator>
+  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-15-check-debfile-version/</link>
+  <description><![CDATA[ 
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>ダウンロードした <code>.deb</code> のバージョンは，インストール前でも <code>dpkg-deb -f &lt;file&gt;.deb Version</code> で確認できる</li>
+<li>パッケージ名・アーキテクチャ・依存関係までまとめて見るなら <code>dpkg-deb -I &lt;file&gt;.deb</code></li>
+<li>インストール済みの版は <code>dpkg-query -W -f='${Version}\n' &lt;package&gt;</code> で確認する</li>
+</ul>
+</div>
+</div>
+<section id="やりたいこと" class="level2">
+<h2 class="anchored" data-anchor-id="やりたいこと">やりたいこと</h2>
+<p><span class="mini-section">Question</span></p>
+<p>Docker Desktop のように，apt リポジトリではなく公式サイトから <code>.deb</code> を手動ダウンロードして入れるソフトウェアがあるとします． このとき次のような疑問が浮かぶと思います</p>
+<ol type="1">
+<li>いま手元にある <code>docker-desktop-amd64.deb</code> は何というバージョンなのか？</li>
+<li>すでに入っている Docker Desktop より新しいのか？</li>
+</ol>
+<p>ファイル名に版番号が含まれていないので，ファイル名からは判断できません． とはいえ，確認のためだけにインストールするのも本末転倒．</p>
+<p><span class="mini-section">Solution</span></p>
+<ul>
+<li><code>.deb</code> は中にメタデータ（control ファイル）を持っているので，それを読めばインストールせずにバージョンがわかる</li>
+<li>ファイルのメタデータ確認のコマンドが <code>dpkg-deb</code> で，インストール済みの側を調べるのが <code>dpkg-query</code></li>
+</ul>
+</section>
+<section id="前提-dpkg-deb-と-dpkg-query-の役割の違い" class="level2">
+<h2 class="anchored" data-anchor-id="前提-dpkg-deb-と-dpkg-query-の役割の違い">前提: <code>dpkg-deb</code> と <code>dpkg-query</code> の役割の違い</h2>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>「これから入れるもの」は <code>dpkg-deb</code>，「もう入っているもの」は <code>dpkg-query</code>，</li>
+</ul>
+</div>
+</div>
+<div class="no-border-top-table">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 40%">
+<col style="width: 40%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>コマンド</th>
+<th>見ている対象</th>
+<th>典型的な用途</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>dpkg-deb</code></td>
+<td><code>.deb</code> <strong>ファイル</strong>そのもの</td>
+<td>ダウンロードしたパッケージの中身・メタデータの確認，展開</td>
+</tr>
+<tr class="even">
+<td><code>dpkg-query</code></td>
+<td>dpkg の<strong>パッケージデータベース</strong>（<code>/var/lib/dpkg/status</code>）</td>
+<td>インストール済みパッケージの版・状態の確認</td>
+</tr>
+<tr class="odd">
+<td><code>dpkg</code></td>
+<td>両方（フロントエンド）</td>
+<td>インストール・削除．<code>dpkg -I</code> などは内部で <code>dpkg-deb</code> に委譲される</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="dpkg-deb-.deb-ファイルを調べる" class="level2">
+<h2 class="anchored" data-anchor-id="dpkg-deb-.deb-ファイルを調べる"><code>dpkg-deb</code>: <code>.deb</code> ファイルを調べる</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>オプション</th>
+<th>長い形式</th>
+<th>出力</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>-f file [field...]</code></td>
+<td><code>--field</code></td>
+<td>指定フィールドの値（1つなら値のみ，複数なら <code>Field: value</code>）</td>
+</tr>
+<tr class="even">
+<td><code>-I file [control-file...]</code></td>
+<td><code>--info</code></td>
+<td>パッケージ情報の要約と control の内容</td>
+</tr>
+<tr class="odd">
+<td><code>-W file</code></td>
+<td><code>--show</code></td>
+<td><code>パッケージ名&lt;TAB&gt;バージョン</code>（<code>--showformat</code> で変更可）</td>
+</tr>
+</tbody>
+</table>
+<p>なお <code>dpkg -I</code> / <code>dpkg -f</code> / <code>dpkg -c</code> は内部で <code>dpkg-deb</code> を呼んでいるだけなので，どちらを使っても結果は同じです．</p>
+<section id="f---field-指定したフィールドだけを取り出す" class="level3">
+<h3 class="anchored" data-anchor-id="f---field-指定したフィールドだけを取り出す"><code>-f</code> (<code>--field</code>): 指定したフィールドだけを取り出す</h3>
+<p>バージョンだけ知りたいときに使う</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">dpkg-deb</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> docker-desktop-amd64.deb Version</span></code></pre></div></div>
+<p>Docker Desktop の場合は <code>4.xx.x-ビルド番号</code> の形式で表示され，ハイフンより前が Docker Desktop のバージョンです．</p>
+<p>フィールド名を1つだけ指定すると<strong>値だけ</strong>が出力されるので，シェル変数に入れるのに向いています． 複数指定すると <code>Field: value</code> 形式になり，フィールド名を省略すると control ファイル全体が出力されます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-deb <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> jq_1.7.1-3ubuntu0.24.04.3_amd64.deb Version</span>
+<span id="cb2-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">1.7.1-3ubuntu0.24.04.3</span></span>
+<span id="cb2-3"></span>
+<span id="cb2-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-deb <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> jq_1.7.1-3ubuntu0.24.04.3_amd64.deb Package Version Architecture</span>
+<span id="cb2-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Package:</span> jq</span>
+<span id="cb2-6"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Version:</span> 1.7.1-3ubuntu0.24.04.3</span>
+<span id="cb2-7"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Architecture:</span> amd64</span></code></pre></div></div>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">警告</span>存在しないフィールドを指定してもエラーにならない
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><code>dpkg-deb -f file.deb Foo</code> のように存在しないフィールド名を指定しても，空行が出力されるだけで終了コードは <code>0</code></li>
+<li>スクリプトで使う場合は，フィールド名のタイポ（例: <code>version</code> ではなく <code>Version</code>）に気づきにくい点に注意が必要</li>
+</ul>
+</div>
+</div>
+</section>
+<section id="i---info-メタデータをまとめて表示する" class="level3">
+<h3 class="anchored" data-anchor-id="i---info-メタデータをまとめて表示する"><code>-I</code> (<code>--info</code>): メタデータをまとめて表示する</h3>
+<p>パッケージ名・アーキテクチャ・依存関係なども含めて一覧したいときに使用</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">dpkg-deb</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-I</span> docker-desktop-amd64.deb</span></code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-deb <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-I</span> jq_1.7.1-3ubuntu0.24.04.3_amd64.deb</span>
+<span id="cb4-2"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">new</span> Debian package, version 2.0.</span>
+<span id="cb4-3"> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">size</span> 65786 bytes: control archive=930 bytes.</span>
+<span id="cb4-4">     <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">878</span> bytes,    24 lines      control</span>
+<span id="cb4-5">     <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">352</span> bytes,     6 lines      md5sums</span>
+<span id="cb4-6"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Package:</span> jq</span>
+<span id="cb4-7"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Version:</span> 1.7.1-3ubuntu0.24.04.3</span>
+<span id="cb4-8"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Architecture:</span> amd64</span>
+<span id="cb4-9"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Maintainer:</span> Ubuntu Developers <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&lt;</span>ubuntu-devel-discuss@lists.ubuntu.com<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&gt;</span></span>
+<span id="cb4-10"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Installed-Size:</span> 113</span>
+<span id="cb4-11"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Depends:</span> libc6 <span class="er" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">(</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&gt;</span>= <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">2.38</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">)</span><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">,</span> libjq1 <span class="er" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">(</span><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">=</span> 1.7.1-3ubuntu0.24.04.3<span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">)</span></span>
+<span id="cb4-12"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Section:</span> utils</span>
+<span id="cb4-13"> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">...</span></span></code></pre></div></div>
+<p>冒頭には control アーカイブに含まれるファイル一覧が出ます． <code>postinst</code>（インストール後に実行されるスクリプト）などがあればここに並ぶので，「インストール時に何が実行されるか」を事前に確認する入口にもなります． 個別のファイルは <code>dpkg-deb -I file.deb postinst</code> のように名前を指定すると中身を表示できます．</p>
+<p><code>Depends</code> を見ておくと，<code>apt install</code> 時に追加で何が入るかの見当がつきます．</p>
+</section>
+<section id="w---show-1行で名前と版を出す" class="level3">
+<h3 class="anchored" data-anchor-id="w---show-1行で名前と版を出す"><code>-W</code> (<code>--show</code>): 1行で名前と版を出す</h3>
+<p><code>dpkg-deb -W</code> はパッケージ名とバージョンをタブ区切りで1行に出力します． <code>--showformat</code> で出力形式を指定でき，書式は後述の <code>dpkg-query -f</code> と共通です．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-deb <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> jq_1.7.1-3ubuntu0.24.04.3_amd64.deb</span>
+<span id="cb5-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">jq</span>  1.7.1-3ubuntu0.24.04.3</span>
+<span id="cb5-3"></span>
+<span id="cb5-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-deb <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--showformat</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${Package} ${Version} ${Architecture}\n'</span> jq_1.7.1-3ubuntu0.24.04.3_amd64.deb</span>
+<span id="cb5-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">jq</span> 1.7.1-3ubuntu0.24.04.3 amd64</span></code></pre></div></div>
+</section>
+</section>
+<section id="dpkg-query-インストール済みの版を調べる" class="level2">
+<h2 class="anchored" data-anchor-id="dpkg-query-インストール済みの版を調べる"><code>dpkg-query</code>: インストール済みの版を調べる</h2>
+<p>すでに Docker Desktop が入っていて，ダウンロードした版がそれより新しいかを比べたい場合は，インストール済みの版をこちらで確認できます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">dpkg-query</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${Version}\n'</span> docker-desktop</span></code></pre></div></div>
+<ul>
+<li><code>-W</code> (<code>--show</code>) が「パッケージを表示する」</li>
+<li><code>-f</code> (<code>--showformat</code>) がその書式指定</li>
+<li>書式文字列は <code>${...}</code> をシェルに展開させないため，<strong>シングルクォート</strong>で囲みます．</li>
+</ul>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${Version}\n'</span> jq</span>
+<span id="cb7-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">1.7.1-3ubuntu0.24.04.3</span></span>
+<span id="cb7-3"></span>
+<span id="cb7-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> jq                  <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 書式省略時は dpkg-deb -W と同じタブ区切り</span></span>
+<span id="cb7-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">jq</span>  1.7.1-3ubuntu0.24.04.3</span>
+<span id="cb7-6"></span>
+<span id="cb7-7"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-s</span> jq <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">head</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-4</span>        <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># -s (--status): 詳細ステータス</span></span>
+<span id="cb7-8"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Package:</span> jq</span>
+<span id="cb7-9"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Status:</span> install ok installed</span>
+<span id="cb7-10"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Priority:</span> optional</span>
+<span id="cb7-11"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Section:</span> utils</span></code></pre></div></div>
+<section id="バージョンが出るインストールされている" class="level3">
+<h3 class="anchored" data-anchor-id="バージョンが出るインストールされている">「バージョンが出る」≠「インストールされている」</h3>
+<p><code>dpkg-query -W</code> は，パッケージ DB にエントリがあれば版を出力します． <code>apt remove</code> で削除した（<code>purge</code> していない）パッケージは設定ファイルだけが残った <code>rc</code> 状態で DB に残るため，<strong>アンインストール済みなのにバージョンが表示されます</strong>．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${Version}\n'</span> acpi-support</span>
+<span id="cb8-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">0.144</span></span>
+<span id="cb8-3"></span>
+<span id="cb8-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${db:Status-Abbrev} ${db:Status-Status} ${Version}\n'</span> jq acpi-support</span>
+<span id="cb8-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">ii</span>  installed 1.7.1-3ubuntu0.24.04.3</span>
+<span id="cb8-6"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">rc</span>  config-files 0.144</span></code></pre></div></div>
+<p><code>${db:Status-Abbrev}</code> は <code>dpkg -l</code> の先頭2文字と同じ表記で，<code>ii</code> ならインストール済み，<code>rc</code> なら削除済み（設定ファイルのみ残存）です． 状態まで判定したいときは <code>${db:Status-Status}</code> が <code>installed</code> かどうかを見ます．</p>
+<p>一方，DB にまったく存在しないパッケージは終了コード <code>1</code> になります．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> dpkg-query <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-W</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'${Version}\n'</span> no-such-pkg</span>
+<span id="cb9-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">dpkg-query:</span> no packages found matching no-such-pkg</span>
+<span id="cb9-3"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$?</span></span>
+<span id="cb9-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">1</span></span></code></pre></div></div>
+
+
+</section>
+</section>
+
+ ]]></description>
+  <category>Ubuntu</category>
+  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-15-check-debfile-version/</guid>
+  <pubDate>Tue, 15 Dec 2026 00:00:00 GMT</pubDate>
+</item>
 <item>
   <title>hostname -i はなにを返しているのか？</title>
   <dc:creator>Ryo Nakagami</dc:creator>
@@ -33,8 +453,8 @@
 </div>
 <div class="callout-body-container callout-body">
 <ul>
-<li>想定環境は Ubuntu（Debian 系）</li>
-<li><code>hostname</code> はカーネルが持つホスト名を表示するコマンド．<code>sudo hostname X</code> での変更は再起動で消え，永続化するには <code>/etc/hostname</code>（<code>hostnamectl</code>）を書き換える</li>
+<li><code>hostname</code> はカーネルが持つホスト名を表示するコマンド</li>
+<li><code>sudo hostname X</code> での変更は再起動で消え，永続化するには <code>/etc/hostname</code>（<code>hostnamectl</code>）を書き換える必要あり</li>
 <li><code>hostname -i</code> は NIC のアドレスを読むのではなく，<strong>自分のホスト名を名前解決した結果</strong>（多くは <code>/etc/hosts</code> の値）を返す</li>
 <li>Debian/Ubuntu の既定ではホスト名が <code>/etc/hosts</code> の <code>127.0.1.1</code> の行に書かれるので，LAN につながっていても <code>127.0.1.1</code> が返る</li>
 <li>NIC に割り当てられたアドレスが欲しいときは <code>hostname -I</code> か <code>ip -br addr</code> を使う</li>
@@ -325,47 +745,31 @@ font-style: inherit;">NOTFOUND=return</span><span class="pp" style="color: #AD00
 background-color: null;
 font-style: inherit;">]</span> dns myhostname</span></code></pre></div></div>
 <p>図をすっきりさせるため，NSS の行は <code>files ... dns</code> と短くしています． 実際の Ubuntu では <code>mdns4_minimal</code> や <code>myhostname</code> も並んでいますが，<code>files</code> で見つかればそれらは使われません．</p>
-<p><span class="mini-section">127.0.0.1 が返るのはどんなときか</span></p>
-<p>以上から，<code>hostname -i</code> が <code>127.0.0.1</code> を返すのは次のどちらかの場合です．</p>
-<ul>
-<li><code>/etc/hosts</code> の <code>127.0.0.1 localhost hogehoge</code> のように，ホスト名が <code>127.0.0.1</code> の行に書かれている</li>
-<li>ホスト名そのものが <code>localhost</code> になっている</li>
-</ul>
-<p>Debian/Ubuntu の既定では，ホスト名は <code>127.0.1.1</code> の行に書かれます． その場合は <code>127.0.1.1</code> が返ります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> cat /etc/hosts</span>
-<span id="cb9-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">127.0.0.1</span>       localhost</span>
-<span id="cb9-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">127.0.1.1</span>       hogehoge</span></code></pre></div></div>
 <section id="nicにアサインされたipアドレスと異なる理由" class="level3">
 <h3 class="anchored" data-anchor-id="nicにアサインされたipアドレスと異なる理由">NICにアサインされたIPアドレスと異なる理由</h3>
 <p>LAN につながっている Ubuntu マシンで，<code>hostname -i</code> と NIC のアドレスを並べると，次のように食い違います．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><span class="ex" style="color: null;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> hostname <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-i</span></span>
-<span id="cb10-2"><span class="ex" style="color: null;
+<span id="cb9-2"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">127.0.1.1</span></span>
-<span id="cb10-3"><span class="ex" style="color: null;
+<span id="cb9-3"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> ip <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-br</span> <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-4</span> addr</span>
-<span id="cb10-4"><span class="ex" style="color: null;
+<span id="cb9-4"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">lo</span>               UNKNOWN        127.0.0.1/8</span>
-<span id="cb10-5"><span class="ex" style="color: null;
+<span id="cb9-5"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">enp6s0</span>           UP             192.168.1.20/24</span>
-<span id="cb10-6"><span class="ex" style="color: null;
+<span id="cb9-6"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">docker0</span>          DOWN           172.17.0.1/16</span></code></pre></div></div>
 <p>ここまでの流れから分かるように，<code>hostname -i</code> は NIC を一度も見ていません． 食い違う理由は次の2つです．</p>
@@ -388,14 +792,14 @@ font-style: inherit;">docker0</span>          DOWN           172.17.0.1/16</span
 </div>
 <div class="callout-body-container callout-body">
 <p><code>hostname -i</code> はあくまで「名前を引いた結果」なので，他のマシンから到達できるアドレスが欲しいときには向きません． インターフェースに割り当てられたアドレスを知りたいときは，名前解決を通らない <code>hostname -I</code> や <code>ip -br addr</code> を使います．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">hostname</span> <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-I</span>     <span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># 全インターフェースのアドレス（ループバックは除く）</span></span>
-<span id="cb11-2"><span class="ex" style="color: null;
+<span id="cb10-2"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">ip</span> <span class="at" style="color: #657422;
 background-color: null;
@@ -409,13 +813,13 @@ font-style: inherit;"># インターフェースごとのアドレス一覧</spa
 <section id="sec-appendix-sethostname" class="level2">
 <h2 class="anchored" data-anchor-id="sec-appendix-sethostname">Appendix: ホスト名の変更</h2>
 <p>root 権限で <code>hostname</code> コマンドに新しいホスト名を渡すと，システムのホスト名を変更できます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb12-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">sudo</span> hostname host01.example.com</span>
-<span id="cb12-2"><span class="fu" style="color: #4758AB;
+<span id="cb11-2"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">hostname</span></span>
-<span id="cb12-3"><span class="co" style="color: #5E5E5E;
+<span id="cb11-3"><span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># host01.example.com</span></span></code></pre></div></div>
 <p>ただし，この変更は<strong>再起動すると元に戻ります</strong>．</p>
@@ -436,34 +840,34 @@ font-style: inherit;"># host01.example.com</span></span></code></pre></div></div
 <li>表示時は <code>gethostname(2)</code></li>
 </ul>
 <p>というシステムコールを通じて，この値を読み書きします．カーネル内の値は <code>/proc/sys/kernel/hostname</code> や <code>sysctl</code> からも確認できます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb12-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">cat</span> /proc/sys/kernel/hostname</span>
-<span id="cb13-2"><span class="co" style="color: #5E5E5E;
+<span id="cb12-2"><span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># host01.example.com</span></span>
-<span id="cb13-3"><span class="ex" style="color: null;
+<span id="cb12-3"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">sysctl</span> kernel.hostname</span>
-<span id="cb13-4"><span class="co" style="color: #5E5E5E;
+<span id="cb12-4"><span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># kernel.hostname = host01.example.com</span></span></code></pre></div></div>
 <p>カーネル内の値はメモリ上にしかないため，再起動すると消えます．</p>
 <p><span class="mini-section">起動時は設定ファイルから読み込んで設定する</span></p>
 <p>そこで，システム起動時には，設定ファイルに書かれたホスト名を読み込み，<code>hostname</code> コマンドを実行してカーネルに設定します． Ubuntu では，この設定ファイルは <code>/etc/hostname</code> です．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><span class="co" style="color: #5E5E5E;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># 起動処理で行われていることと同等の操作</span></span>
-<span id="cb14-2"><span class="fu" style="color: #4758AB;
+<span id="cb13-2"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">hostname</span> <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-F</span> /etc/hostname</span></code></pre></div></div>
 <p><code>sudo hostname host01.example.com</code> が書き換えるのはカーネル内の値だけで，<code>/etc/hostname</code> は変わりません．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">cat</span> /etc/hostname</span>
-<span id="cb15-2"><span class="co" style="color: #5E5E5E;
+<span id="cb14-2"><span class="co" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;"># 変更前のホスト名のまま</span></span></code></pre></div></div>
 <p>そのため，再起動すると起動処理が <code>/etc/hostname</code> から元のホスト名を読み込み直し，変更が失われます．</p>
@@ -478,10 +882,80 @@ font-style: inherit;"># 変更前のホスト名のまま</span></span></code></
 </div>
 <div class="callout-body-container callout-body">
 <p>再起動後もホスト名を変えておきたいときは，<code>/etc/hostname</code> を書き換えます． systemd を使う Ubuntu では，カーネル内の値と <code>/etc/hostname</code> をまとめて変更できる <code>hostnamectl</code> を使うのが一般的です．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb16-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">sudo</span> hostnamectl set-hostname host01.example.com</span></code></pre></div></div>
 <p>なお，systemd 環境では起動時に <code>hostname</code> コマンドを実行する代わりに，systemd 自身が <code>/etc/hostname</code> を読み込んで <code>sethostname(2)</code> を呼びます． 仕組み(設定ファイル → カーネル)は同じです．</p>
+</div>
+</div>
+</section>
+<section id="appendix-etchosts-の書式" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-etchosts-の書式">Appendix: <code>/etc/hosts</code> の書式</h2>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title"><code>/etc/hosts</code> ファイル</span></p>
+<ul>
+<li>ホスト名と IP アドレスの対応を1行に1つずつ書いた，ローカルの名前解決用のテキストファイル．</li>
+<li>NSS の <code>hosts:</code> 行の <code>files</code> が参照するのはこのファイル</li>
+</ul>
+<div class="code-block">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16" style="background: #f1f3f5;"><pre class="sourceCode ini code-with-copy"><code class="sourceCode ini"><span id="cb16-1"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">IPアドレス 正式なホスト名 別名 ...</span></span></code></pre></div></div>
+</div>
+<ul>
+<li>各フィールドは1つ以上の空白またはタブで区切る</li>
+<li>2番目のフィールドを<strong>正式なホスト名</strong>（canonical name）とし，3番目以降は同じアドレスを指す<strong>別名</strong>（alias）とする</li>
+<li><code>#</code> から行末まではコメントとして無視する</li>
+<li>IPv4 と IPv6 のアドレスはどちらも書ける</li>
+</ul>
+</div>
+<p><span class="mini-section">Ubuntu の既定の <code>/etc/hosts</code></span></p>
+<p>Ubuntu をインストールした直後の <code>/etc/hosts</code> は，おおむね次のようになっています．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17" style="background: #f1f3f5;"><pre class="sourceCode ini code-with-copy"><code class="sourceCode ini"><span id="cb17-1"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">127.0.0.1       localhost</span></span>
+<span id="cb17-2"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">127.0.1.1       kirby-Desktop</span></span>
+<span id="cb17-3"></span>
+<span id="cb17-4"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># The following lines are desirable for IPv6 capable hosts</span></span>
+<span id="cb17-5"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">::1     ip6-localhost ip6-loopback</span></span>
+<span id="cb17-6"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">fe00::0 ip6-localnet</span></span>
+<span id="cb17-7"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">ff00::0 ip6-mcastprefix</span></span>
+<span id="cb17-8"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">ff02::1 ip6-allnodes</span></span>
+<span id="cb17-9"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">ff02::2 ip6-allrouters</span></span></code></pre></div></div>
+<p>2行目の <code>127.0.1.1 kirby-Desktop</code> が，本文で見た <code>hostname -i</code> が <code>127.0.1.1</code> を返す原因の行です． インストーラがホスト名をここに書き込むので，ネットワークにつながっていなくても自分のホスト名を名前解決できます．</p>
+<p><span class="mini-section">固定 IP のマシンでは実在するアドレスを書く</span></p>
+<p><code>127.0.1.1</code> は，インストール時にアドレスが決まっていない DHCP のマシンのための仮のアドレスです． 固定 IP を割り当てたサーバーでは，<code>127.0.1.1</code> の行を NIC の実際のアドレスに書き換えておくと，<code>hostname -i</code> もそのアドレスを返すようになります．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18" style="background: #f1f3f5;"><pre class="sourceCode ini code-with-copy"><code class="sourceCode ini"><span id="cb18-1"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">127.0.0.1       localhost</span></span>
+<span id="cb18-2"><span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">192.168.1.20    gpu-server01.lab.example gpu-server01</span></span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>書き換えはすぐに反映される
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><code>/etc/hosts</code> は名前解決のたびに読まれるので，保存すればすぐに反映され，再起動は要りません． 反映されたかどうかは <code>getent hosts &lt;名前&gt;</code> で確認できます． なお，<code>dig</code> や <code>nslookup</code> は DNS だけに問い合わせるので，<code>/etc/hosts</code> に書いた内容は結果に出ません．</p>
 </div>
 </div>
 </section>
@@ -500,7 +974,7 @@ font-style: inherit;">sudo</span> hostnamectl set-hostname host01.example.com</s
 </div>
 <p><span class="mini-section">共通点：どちらも自分自身につながる</span></p>
 <p>Linux は <code>127.0.0.0/8</code>（<code>127.0.0.0</code>〜<code>127.255.255.255</code>）をまるごとループバックとして扱います．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb17-1"><span class="ex" style="color: null;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb19-1"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> ip route show table local <span class="kw" style="color: #003B4F;
 background-color: null;
@@ -508,7 +982,7 @@ font-weight: bold;
 font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">grep</span> 127</span>
-<span id="cb17-2"><span class="bu" style="color: null;
+<span id="cb19-2"><span class="bu" style="color: null;
 background-color: null;
 font-style: inherit;">local</span> 127.0.0.0/8 <span class="va" style="color: #111111;
 background-color: null;
@@ -525,7 +999,7 @@ background-color: null;
 font-style: inherit;">host</span> <span class="va" style="color: #111111;
 background-color: null;
 font-style: inherit;">src</span> 127.0.0.1</span>
-<span id="cb17-3"><span class="bu" style="color: null;
+<span id="cb19-3"><span class="bu" style="color: null;
 background-color: null;
 font-style: inherit;">local</span> 127.0.0.1 <span class="va" style="color: #111111;
 background-color: null;
@@ -542,16 +1016,16 @@ background-color: null;
 font-style: inherit;">host</span> <span class="va" style="color: #111111;
 background-color: null;
 font-style: inherit;">src</span> 127.0.0.1</span>
-<span id="cb17-4"><span class="ex" style="color: null;
+<span id="cb19-4"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">broadcast</span> 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1</span></code></pre></div></div>
 <p>インターフェース <code>lo</code> に設定されているアドレスは <code>127.0.0.1/8</code> だけです． それでも，<code>127.0.1.1</code> や <code>127.1.2.3</code> に送っても自分に届きます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb18-1"><span class="ex" style="color: null;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb20-1"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> ping <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-c1</span> 127.1.2.3</span>
-<span id="cb18-2"><span class="ex" style="color: null;
+<span id="cb20-2"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">64</span> bytes from 127.1.2.3: icmp_seq=1 ttl=64 time=0.017 ms</span></code></pre></div></div>
 <p><span class="mini-section">違い</span></p>
@@ -600,7 +1074,7 @@ font-style: inherit;">64</span> bytes from 127.1.2.3: icmp_seq=1 ttl=64 time=0.0
 </div>
 <p><span class="mini-section">実際に困るのはソケットの待ち受け</span></p>
 <p>経路は同じでも，<code>127.0.0.1</code> と <code>127.0.1.1</code> はアドレスとしては別物です． そのため，片方で待ち受けているサーバーには，もう片方からはつながりません．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb19-1"><span class="ex" style="color: null;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb21-1"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> python3 <span class="at" style="color: #657422;
 background-color: null;
@@ -610,7 +1084,7 @@ font-style: inherit;">--bind</span> 127.0.0.1 <span class="kw" style="color: #00
 background-color: null;
 font-weight: bold;
 font-style: inherit;">&amp;</span></span>
-<span id="cb19-2"><span class="ex" style="color: null;
+<span id="cb21-2"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> curl <span class="at" style="color: #657422;
 background-color: null;
@@ -621,13 +1095,13 @@ background-color: null;
 font-style: inherit;">-w</span> <span class="st" style="color: #20794D;
 background-color: null;
 font-style: inherit;">'%{http_code}\n'</span> http://127.0.0.1:8000</span>
-<span id="cb19-3"><span class="ex" style="color: null;
+<span id="cb21-3"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">200</span></span>
-<span id="cb19-4"><span class="ex" style="color: null;
+<span id="cb21-4"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> curl http://127.0.1.1:8000</span>
-<span id="cb19-5"><span class="ex" style="color: null;
+<span id="cb21-5"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">curl:</span> <span class="er" style="color: #AD0000;
 background-color: null;
@@ -649,10 +1123,10 @@ font-style: inherit;">'t connect to server</span></span></code></pre></div></div
 <li>送信元アドレスを見るルール（PostgreSQL の <code>pg_hba.conf</code>，アプリの「localhost からだけ許可する」判定など）は，どちらに接続しても <code>127.0.0.1</code> から来たとみなす</li>
 </ul>
 <p>送信元が <code>127.0.0.1</code> になるのは，<code>lo</code> に付いているアドレスが <code>127.0.0.1</code> だけで，カーネルがそれを送信元に選ぶためです． <code>127.0.1.1</code> で待ち受けるサーバーに接続して確かめると，相手のアドレスは <code>127.0.0.1</code> になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb20-1"><span class="ex" style="color: null;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb22-1"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> ip route get 127.0.1.1</span>
-<span id="cb20-2"><span class="bu" style="color: null;
+<span id="cb22-2"><span class="bu" style="color: null;
 background-color: null;
 font-style: inherit;">local</span> 127.0.1.1 <span class="va" style="color: #111111;
 background-color: null;
@@ -667,29 +1141,29 @@ background-color: null;
 font-style: inherit;">src</span> 127.0.0.1 <span class="va" style="color: #111111;
 background-color: null;
 font-style: inherit;">uid</span> 1000</span>
-<span id="cb20-3"><span class="ex" style="color: null;
+<span id="cb22-3"><span class="ex" style="color: null;
 background-color: null;
 font-style: inherit;">%</span> python3 <span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">-</span> <span class="op" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;">&lt;&lt;'EOF'</span></span>
-<span id="cb20-4"><span class="st" style="color: #20794D;
+<span id="cb22-4"><span class="st" style="color: #20794D;
 background-color: null;
 font-style: inherit;">import socket</span></span>
-<span id="cb20-5"><span class="st" style="color: #20794D;
+<span id="cb22-5"><span class="st" style="color: #20794D;
 background-color: null;
 font-style: inherit;">s = socket.socket(); s.bind(("127.0.1.1", 8766)); s.listen()</span></span>
-<span id="cb20-6"><span class="st" style="color: #20794D;
+<span id="cb22-6"><span class="st" style="color: #20794D;
 background-color: null;
 font-style: inherit;">c = socket.create_connection(("127.0.1.1", 8766))</span></span>
-<span id="cb20-7"><span class="st" style="color: #20794D;
+<span id="cb22-7"><span class="st" style="color: #20794D;
 background-color: null;
 font-style: inherit;">print(s.accept()[1])</span></span>
-<span id="cb20-8"><span class="op" style="color: #5E5E5E;
+<span id="cb22-8"><span class="op" style="color: #5E5E5E;
 background-color: null;
 font-style: inherit;">EOF</span></span>
-<span id="cb20-9"><span class="kw" style="color: #003B4F;
+<span id="cb22-9"><span class="kw" style="color: #003B4F;
 background-color: null;
 font-weight: bold;
 font-style: inherit;">(</span><span class="st" style="color: #20794D;
@@ -705,13 +1179,13 @@ font-style: inherit;">)</span></span></code></pre></div></div>
 <section id="用語集" class="level2">
 <h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
 <div class="glossary-container">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb21-1"><span class="fu" style="color: #4758AB;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb23-1"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
 background-color: null;
 font-weight: bold;
 font-style: inherit;">:</span></span>
-<span id="cb21-2"><span class="at" style="color: #657422;
+<span id="cb23-2"><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -726,7 +1200,7 @@ font-weight: bold;
 font-style: inherit;">:</span><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;"> ホスト (host)</span></span>
-<span id="cb21-3"><span class="fu" style="color: #4758AB;
+<span id="cb23-3"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -734,9 +1208,9 @@ font-weight: bold;
 font-style: inherit;">: </span><span class="ch" style="color: #20794D;
 background-color: null;
 font-style: inherit;">|</span></span>
-<span id="cb21-4">      ネットワークに接続され，IP アドレスを割り当てられて通信できるコンピューターや機器の総称．サーバー・PC・スマートフォン・仮想マシン・コンテナなどが該当する．各ホストは人間向けの識別名としてホスト名を持ち，Linux では `gethostname(2)` で取得し，`/etc/hostname` に保存する．</span>
-<span id="cb21-5"></span>
-<span id="cb21-6"><span class="at" style="color: #657422;
+<span id="cb23-4">      ネットワークに接続され，IP アドレスを割り当てられて通信できるコンピューターや機器の総称．サーバー・PC・スマートフォン・仮想マシン・コンテナなどが該当する．各ホストは人間向けの識別名としてホスト名を持ち，Linux では `gethostname(2)` で取得し，`/etc/hostname` に保存する．</span>
+<span id="cb23-5"></span>
+<span id="cb23-6"><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -751,7 +1225,7 @@ font-weight: bold;
 font-style: inherit;">:</span><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;"> su コマンド</span></span>
-<span id="cb21-7"><span class="fu" style="color: #4758AB;
+<span id="cb23-7"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -759,9 +1233,9 @@ font-weight: bold;
 font-style: inherit;">: </span><span class="ch" style="color: #20794D;
 background-color: null;
 font-style: inherit;">|</span></span>
-<span id="cb21-8">      ログアウトせずに別のユーザーへ切り替えて，シェルを起動するコマンド．ユーザー名を省略すると root に切り替わり，切り替え先ユーザーのパスワードを求められる．`su -` (`su -l`) とすると，切り替え先ユーザーのログイン環境(環境変数・ホームディレクトリなど) を読み込み直す．</span>
-<span id="cb21-9"></span>
-<span id="cb21-10"><span class="at" style="color: #657422;
+<span id="cb23-8">      ログアウトせずに別のユーザーへ切り替えて，シェルを起動するコマンド．ユーザー名を省略すると root に切り替わり，切り替え先ユーザーのパスワードを求められる．`su -` (`su -l`) とすると，切り替え先ユーザーのログイン環境(環境変数・ホームディレクトリなど) を読み込み直す．</span>
+<span id="cb23-9"></span>
+<span id="cb23-10"><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -776,7 +1250,7 @@ font-weight: bold;
 font-style: inherit;">:</span><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;"> FQDN (Fully Qualified Domain Name)</span></span>
-<span id="cb21-11"><span class="fu" style="color: #4758AB;
+<span id="cb23-11"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -784,9 +1258,9 @@ font-weight: bold;
 font-style: inherit;">: </span><span class="ch" style="color: #20794D;
 background-color: null;
 font-style: inherit;">|</span></span>
-<span id="cb21-12">      ホスト名と DNS ドメイン名をつなげ，DNS の階層構造の中で位置を一意に特定できる完全な名前．例えば `ursula.example.com` では，`ursula` がホスト名，`example.com` が DNS ドメイン名になる．</span>
-<span id="cb21-13"></span>
-<span id="cb21-14"><span class="at" style="color: #657422;
+<span id="cb23-12">      ホスト名と DNS ドメイン名をつなげ，DNS の階層構造の中で位置を一意に特定できる完全な名前．例えば `ursula.example.com` では，`ursula` がホスト名，`example.com` が DNS ドメイン名になる．</span>
+<span id="cb23-13"></span>
+<span id="cb23-14"><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -801,7 +1275,7 @@ font-weight: bold;
 font-style: inherit;">:</span><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;"> NSS (Name Service Switch)</span></span>
-<span id="cb21-15"><span class="fu" style="color: #4758AB;
+<span id="cb23-15"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -809,9 +1283,9 @@ font-weight: bold;
 font-style: inherit;">: </span><span class="ch" style="color: #20794D;
 background-color: null;
 font-style: inherit;">|</span></span>
-<span id="cb21-16">      glibc が提供する仕組みで，ホスト名・ユーザー・グループなどの名前情報を，どの情報源からどの順番で引くかを切り替える．設定は `/etc/nsswitch.conf` に書き，例えば `hosts: files dns` なら，ホスト名を `/etc/hosts` (files) → DNS の順に名前解決する．`getaddrinfo(3)` などの名前解決関数はこの設定に従うため，`hostname -i` が返す IP アドレスも NSS の設定に左右される．`getent hosts &lt;名前&gt;` で，NSS 経由の名前解決結果を確認できる．</span>
-<span id="cb21-17"></span>
-<span id="cb21-18"><span class="at" style="color: #657422;
+<span id="cb23-16">      glibc が提供する仕組みで，ホスト名・ユーザー・グループなどの名前情報を，どの情報源からどの順番で引くかを切り替える．設定は `/etc/nsswitch.conf` に書き，例えば `hosts: files dns` なら，ホスト名を `/etc/hosts` (files) → DNS の順に名前解決する．`getaddrinfo(3)` などの名前解決関数はこの設定に従うため，`hostname -i` が返す IP アドレスも NSS の設定に左右される．`getent hosts &lt;名前&gt;` で，NSS 経由の名前解決結果を確認できる．</span>
+<span id="cb23-17"></span>
+<span id="cb23-18"><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -826,7 +1300,7 @@ font-weight: bold;
 font-style: inherit;">:</span><span class="at" style="color: #657422;
 background-color: null;
 font-style: inherit;"> DNS (Domain Name System)</span></span>
-<span id="cb21-19"><span class="fu" style="color: #4758AB;
+<span id="cb23-19"><span class="fu" style="color: #4758AB;
 background-color: null;
 font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
 background-color: null;
@@ -834,7 +1308,7 @@ font-weight: bold;
 font-style: inherit;">: </span><span class="ch" style="color: #20794D;
 background-color: null;
 font-style: inherit;">|</span></span>
-<span id="cb21-20">      ホスト名やドメイン名と IP アドレスを対応づける，インターネット上の分散型の名前解決システム．名前空間はルート (`.`) を頂点とする木構造になっていて，`com` や `jp` などのトップレベルドメインから下の階層へと管理が委ねられている．クライアントはリゾルバー(DNS キャッシュサーバー) に問い合わせ，リゾルバーが権威 DNS サーバーを順にたどって答えを返す．Linux では問い合わせ先のサーバーを `/etc/resolv.conf` に書き，`dig` や `nslookup` で DNS 単体の問い合わせ結果を確認できる．`/etc/hosts` は DNS ではなくローカルのファイルなので，両者をまとめた名前解決の結果は NSS の設定に従う．</span></code></pre></div></div>
+<span id="cb23-20">      ホスト名やドメイン名と IP アドレスを対応づける，インターネット上の分散型の名前解決システム．名前空間はルート (`.`) を頂点とする木構造になっていて，`com` や `jp` などのトップレベルドメインから下の階層へと管理が委ねられている．クライアントはリゾルバー(DNS キャッシュサーバー) に問い合わせ，リゾルバーが権威 DNS サーバーを順にたどって答えを返す．Linux では問い合わせ先のサーバーを `/etc/resolv.conf` に書き，`dig` や `nslookup` で DNS 単体の問い合わせ結果を確認できる．`/etc/hosts` は DNS ではなくローカルのファイルなので，両者をまとめた名前解決の結果は NSS の設定に従う．</span></code></pre></div></div>
 </div>
 </section>
 <section id="references" class="level2">
@@ -849,6 +1323,7 @@ font-style: inherit;">|</span></span>
  ]]></description>
   <category>network</category>
   <category>Linux</category>
+  <category>Ubuntu</category>
   <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-12-hostname-and-ipaddress/</guid>
   <pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate>
 </item>
@@ -7285,548 +7760,6 @@ font-style: inherit;">]</span></span></code></pre></div></div>
   <category>coding</category>
   <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-21-check-file-diff-via-vscode/</guid>
   <pubDate>Sat, 21 Nov 2026 00:00:00 GMT</pubDate>
-</item>
-<item>
-  <title>syslog には何が書かれているのか？</title>
-  <dc:creator>Ryo Nakagami</dc:creator>
-  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/</link>
-  <description><![CDATA[ 
-
-
-
-
-
-
-<section id="syslog-とは" class="level2">
-<h2 class="anchored" data-anchor-id="syslog-とは">syslog とは</h2>
-<div id="def-" class="custom_problem blog-custom-border theorem definition">
-<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title"><code>/var/log/syslog</code></span></p>
-<ul>
-<li><code>/var/log/syslog</code> は，システム全体の「何が起きたか」を1行ずつ時系列で記録したログ</li>
-<li>カーネルや常駐プログラム（デーモン）が rsyslog にメッセージを送り，rsyslog がこのファイルに書き込む</li>
-</ul>
-</div>
-<ul>
-<li>rsyslog が受け取ったメッセージのうち，どれを <code>/var/log/syslog</code> に書くかは <code>/etc/rsyslog.d/50-default.conf</code> で決まっています</li>
-<li>Ubuntu の既定では認証関係（ログイン，<code>sudo</code> など）は <code>auth.log</code> に分けられ，syslog には入りません</li>
-</ul>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="./figures/rsyslog-routing.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="rsyslog は50-default.conf のルールに従って各ログファイルへ振り分ける．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/figures/rsyslog-routing.svg" class="img-fluid figure-img" style="width:100.0%" alt="rsyslog は50-default.conf のルールに従って各ログファイルへ振り分ける．"></a></p>
-<figcaption>rsyslog は50-default.conf のルールに従って各ログファイルへ振り分ける．</figcaption>
-</figure>
-</div>
-<section id="varlogsyslog-1行の構成" class="level3">
-<h3 class="anchored" data-anchor-id="varlogsyslog-1行の構成"><code>/var/log/syslog</code> 1行の構成</h3>
-<div id="def-syslog-line" class="custom_problem blog-custom-border theorem definition">
-<p><span class="theorem-title"><strong>Definition 2</strong></span> <span class="def-title"><code>/var/log/syslog</code> のライン構成</span></p>
-<p>1行の構成は次のとおりです</p>
-<pre><code>2026-11-22T03:17:01.123+09:00  myhost  CRON[812]:  (root) CMD (run-parts /etc/cron.hourly)
-|------------(1)------------|  |(2)-|  |--(3)---|  |-----------------(4)-----------------|</code></pre>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 10%">
-<col style="width: 35%">
-<col style="width: 55%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>番号</th>
-<th>部分</th>
-<th>この行での値</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>(1)</td>
-<td>タイムスタンプ</td>
-<td><code>2026-11-22T03:17:01.123+09:00</code></td>
-</tr>
-<tr class="even">
-<td>(2)</td>
-<td>ホスト名</td>
-<td><code>myhost</code></td>
-</tr>
-<tr class="odd">
-<td>(3)</td>
-<td>タグ</td>
-<td><code>CRON[812]:</code></td>
-</tr>
-<tr class="even">
-<td>(4)</td>
-<td>メッセージ本文</td>
-<td><code>(root) CMD (run-parts /etc/cron.hourly)</code></td>
-</tr>
-</tbody>
-</table>
-<p>「誰が書いたか」を表すのがタグです．タグは「プログラム名」「<code>[PID]</code>（省略されることもある）」「<code>:</code>」の3つでできています．</p>
-<table class="caption-top table">
-<thead>
-<tr class="header">
-<th>例</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>CRON[812]:</code></td>
-<td>cron の PID 812 のプロセスが書いた</td>
-</tr>
-<tr class="even">
-<td><code>systemd[1]:</code></td>
-<td>systemd（PID 1）が書いた</td>
-</tr>
-<tr class="odd">
-<td><code>kernel:</code></td>
-<td>カーネル．PID は付かない</td>
-</tr>
-<tr class="even">
-<td><code>systemd-logind[701]:</code></td>
-<td>ログイン管理のデーモン</td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="よく出てくる記録" class="level3">
-<h3 class="anchored" data-anchor-id="よく出てくる記録">よく出てくる記録</h3>
-<p>よく出てくる記録には次のようなものがあります．</p>
-<ul>
-<li><code>CRON</code>：定期ジョブを起動した記録</li>
-<li><code>systemd</code>：サービスの起動・停止・失敗</li>
-<li><code>kernel</code>：ハードウェア，ディスク，ネットワーク，メモリ不足（OOM）などのカーネルメッセージ</li>
-<li><code>NetworkManager</code> や <code>dhclient</code>：ネットワークの接続・切断</li>
-<li>アプリケーション：自作のデーモンや Docker など，syslog に出力する設定のもの</li>
-</ul>
-<p>一方，ログインや <code>sudo</code> の記録は syslog には出てきません．どのメッセージが syslog に入るかは，次の振り分けルールで決まっています．</p>
-</section>
-</section>
-<section id="振り分けのルール50-default.conf" class="level2">
-<h2 class="anchored" data-anchor-id="振り分けのルール50-default.conf">振り分けのルール：<code>50-default.conf</code></h2>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>rsyslog 振り分けルール
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li>rsyslog は受け取ったメッセージを，設定ファイルに書かれたルールに従って各ログファイルへ振り分ける</li>
-<li>本体の設定 <code>/etc/rsyslog.conf</code> が <code>/etc/rsyslog.d/*.conf</code> を読み込む仕組みになっていて，Ubuntu の既定ルールは <code>/etc/rsyslog.d/50-default.conf</code> にある</li>
-</ul>
-</div>
-</div>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="./figures/rsyslog-config.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="rsyslog は起動時に rsyslog.conf と rsyslog.d/*.conf のルールを読み込み，それに従ってメッセージを振り分ける．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/figures/rsyslog-config.svg" class="img-fluid figure-img" style="width:100.0%" alt="rsyslog は起動時に rsyslog.conf と rsyslog.d/*.conf のルールを読み込み，それに従ってメッセージを振り分ける．"></a></p>
-<figcaption>rsyslog は起動時に rsyslog.conf と rsyslog.d/*.conf のルールを読み込み，それに従ってメッセージを振り分ける．</figcaption>
-</figure>
-</div>
-<p><code>50-default.conf</code> のうち，行頭が <code>#</code> の行はコメント（無効）なので，それを除くと有効なルールは次の6行です．</p>
-<pre><code>auth,authpriv.*             /var/log/auth.log
-*.*;auth,authpriv.none      -/var/log/syslog
-kern.*                      -/var/log/kern.log
-mail.*                      -/var/log/mail.log
-mail.err                    /var/log/mail.err
-*.emerg                     :omusrmsg:*</code></pre>
-<p><span class="mini-section">ルール1行の読み方</span></p>
-<p>各行は「セレクタ」と「アクション」を空白で区切った形をしています．左のセレクタに当てはまるメッセージを，右のアクションで指定した書き込み先へ送ります．</p>
-<p>セレクタは <code>facility.priority</code> の形で書きます．</p>
-<ul>
-<li>facility：メッセージの出どころの分類．<code>auth</code>，<code>authpriv</code>，<code>cron</code>，<code>daemon</code>，<code>kern</code>，<code>mail</code>，<code>user</code>，<code>local0</code>〜<code>local7</code> など</li>
-<li>priority：メッセージの重要度．低い順に <code>debug</code>，<code>info</code>，<code>notice</code>，<code>warning</code>，<code>err</code>，<code>crit</code>，<code>alert</code>，<code>emerg</code></li>
-</ul>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>記法</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>*</code></td>
-<td>すべて．facility にも priority にも使える</td>
-</tr>
-<tr class="even">
-<td><code>kern.*</code></td>
-<td><code>kern</code> facility の全 priority</td>
-</tr>
-<tr class="odd">
-<td><code>mail.err</code></td>
-<td><code>mail</code> facility の <code>err</code> 以上（<code>err</code>，<code>crit</code>，<code>alert</code>，<code>emerg</code>）</td>
-</tr>
-<tr class="even">
-<td><code>*.=info</code></td>
-<td><code>info</code> ちょうどだけ（<code>=</code> を付けると「以上」ではなく「一致」になる）</td>
-</tr>
-<tr class="odd">
-<td><code>auth,authpriv.*</code></td>
-<td><code>,</code> で facility を並べると，同じ priority 指定をまとめて適用する</td>
-</tr>
-<tr class="even">
-<td><code>auth,authpriv.none</code></td>
-<td>その facility を除外する</td>
-</tr>
-<tr class="odd">
-<td><code>;</code></td>
-<td>セレクタを並べる．左から順に適用され，後ろの <code>.none</code> で前の選択から取り除ける</td>
-</tr>
-</tbody>
-</table>
-<p>アクションは主に書き込み先のファイルです．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>記法</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>/var/log/auth.log</code></td>
-<td>このファイルに追記する</td>
-</tr>
-<tr class="even">
-<td><code>-/var/log/syslog</code></td>
-<td>先頭の <code>-</code> は「書き込みのたびにディスクへ同期（sync）しない」指定．sysklogd 由来の記法で，現在の rsyslog は既定で sync しないため実質的な違いはない</td>
-</tr>
-<tr class="odd">
-<td><code>:omusrmsg:*</code></td>
-<td>ログイン中の全ユーザーの端末にメッセージを表示する</td>
-</tr>
-</tbody>
-</table>
-<p><span class="mini-section">既定ルールの意味</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 33%">
-<col style="width: 33%">
-<col style="width: 33%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>ルール</th>
-<th>書き込み先</th>
-<th>対象</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>auth,authpriv.*</code></td>
-<td><code>/var/log/auth.log</code></td>
-<td>認証関係（ログイン，<code>sudo</code>，<code>ssh</code> など）のすべて</td>
-</tr>
-<tr class="even">
-<td><code>*.*;auth,authpriv.none</code></td>
-<td><code>/var/log/syslog</code></td>
-<td>認証関係を除くすべて</td>
-</tr>
-<tr class="odd">
-<td><code>kern.*</code></td>
-<td><code>/var/log/kern.log</code></td>
-<td>カーネルのメッセージすべて</td>
-</tr>
-<tr class="even">
-<td><code>mail.*</code></td>
-<td><code>/var/log/mail.log</code></td>
-<td>メールシステムのメッセージすべて</td>
-</tr>
-<tr class="odd">
-<td><code>mail.err</code></td>
-<td><code>/var/log/mail.err</code></td>
-<td>メールシステムの <code>err</code> 以上</td>
-</tr>
-<tr class="even">
-<td><code>*.emerg</code></td>
-<td>ログイン中の全端末</td>
-<td>すべての facility の <code>emerg</code>（システムが使えない状態）</td>
-</tr>
-</tbody>
-</table>
-<p><span class="mini-section">ここから分かること</span></p>
-<ul>
-<li>1つのメッセージが複数のルールに当てはまれば，複数のファイルに書かれる．カーネルのメッセージは <code>kern.log</code> と <code>syslog</code> の両方に，メールのメッセージは <code>mail.log</code> と <code>syslog</code> の両方に入る</li>
-<li>syslog から除外されているのは <code>auth</code> と <code>authpriv</code> だけ．ログインや <code>sudo</code> の記録を調べるときは <code>auth.log</code> を見る</li>
-<li><code>cron.log</code> や <code>daemon.log</code> の行はコメントアウトされているので，cron やデーモンのログは syslog に入る．「よく出てくる記録」や後で見るランキングに <code>CRON</code> や <code>systemd</code> が並ぶのはこのため</li>
-<li><code>#cron.*</code> の <code>#</code> を外して rsyslog を再起動（<code>sudo systemctl restart rsyslog</code>）すれば <code>cron.log</code> に分けて書かれる．ただし syslog の行に <code>cron.none</code> を足さない限り，syslog にも引き続き書かれる</li>
-</ul>
-</section>
-<section id="どのプロセスがログを書いているかを調べる" class="level2">
-<h2 class="anchored" data-anchor-id="どのプロセスがログを書いているかを調べる">どのプロセスがログを書いているかを調べる</h2>
-<p>タグをプログラム名ごとに数えると，「どのプロセスがいちばん多くログを書いているか」のランキングが作れます． ここではローテーション後の世代（<code>syslog</code>，<code>syslog.1</code>，<code>syslog.2.gz</code>，…）をすべて連結して数えます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sudo</span> zcat <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-f</span> /var/log/syslog<span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">*</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">awk</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'{print $3}'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sed</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'s/\[[0-9]*\]:*$//; s/:$//'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sort</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">uniq</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-c</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sort</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-rn</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">head</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-15</span></span></code></pre></div></div>
-<div class="no-border-top-table">
-<table class="caption-top table">
-<colgroup>
-<col style="width: 10%">
-<col style="width: 35%">
-<col style="width: 55%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>Step</th>
-<th>コマンド</th>
-<th>やっていること</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>0</td>
-<td><code>sudo zcat -f /var/log/syslog*</code></td>
-<td>全世代のファイルを順に読み，1本の流れにつなげます．<code>.gz</code> は展開し，圧縮されていない <code>syslog</code> と <code>syslog.1</code> はそのまま出力します（<code>-f</code>）．syslog は一般ユーザーでは読めないことが多いので <code>sudo</code> を付けています</td>
-</tr>
-<tr class="even">
-<td>1</td>
-<td><code>awk '{print $3}'</code></td>
-<td>各行を空白で区切り，3番目のフィールドだけを取り出します</td>
-</tr>
-<tr class="odd">
-<td>2</td>
-<td><code>sed 's/\[[0-9]*\]:*$//; s/:$//'</code></td>
-<td>1つ目の置換で末尾の <code>[PID]:</code> を消し，<code>CRON[812]:</code> を <code>CRON</code> にします．2つ目で PID のないタグの末尾 <code>:</code> を消し，<code>kernel:</code> を <code>kernel</code> にします</td>
-</tr>
-<tr class="even">
-<td>3</td>
-<td><code>sort</code></td>
-<td>同じプロセス名が隣同士に並ぶように並べ替えます．<code>uniq</code> は連続した行しかまとめないので，この並べ替えが必要です</td>
-</tr>
-<tr class="odd">
-<td>4</td>
-<td><code>uniq -c</code></td>
-<td>連続する同じ行を1行にまとめ，先頭に件数を付けます（例：<code>812 CRON</code>）</td>
-</tr>
-<tr class="even">
-<td>5</td>
-<td><code>sort -rn</code></td>
-<td>件数を数値として（<code>-n</code>）大きい順に（<code>-r</code>）並べます．<code>-n</code> がないと文字列として比べるため，<code>9</code> が <code>100</code> より上に来てしまいます</td>
-</tr>
-<tr class="odd">
-<td>6</td>
-<td><code>head -15</code></td>
-<td>上位15件だけを表示します</td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>パイプラインの流れを図にすると次のとおりです．各ブロックの下には，その時点のデータ例を入れています．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="./figures/syslog-all-pipeline.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="プロセス別行数ランキングのパイプライン（Step 0〜6）"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/figures/syslog-all-pipeline.svg" class="img-fluid figure-img" alt="プロセス別行数ランキングのパイプライン（Step 0〜6）"></a></p>
-<figcaption>プロセス別行数ランキングのパイプライン（Step 0〜6）</figcaption>
-</figure>
-</div>
-<section id="step-1第3フィールドを取り出す" class="level3">
-<h3 class="anchored" data-anchor-id="step-1第3フィールドを取り出す">Step 1：第3フィールドを取り出す</h3>
-<ul>
-<li><code>awk '{print $3}'</code> は，行を空白で区切ったときの3番目のフィールドを取り出す</li>
-<li>Definition&nbsp;2 よりラインは，空白で区切ると (1) タイムスタンプ，(2) ホスト名，(3) タグ の順に並ぶので，3番目は (3) のタグ <code>CRON[812]:</code> になる</li>
-</ul>
-<p>Definition&nbsp;2 の行を awk のフィールドに分けると次のとおりです．</p>
-<pre><code>$1 = 2026-11-22T03:17:01.123+09:00   ← (1) タイムスタンプ
-$2 = myhost                          ← (2) ホスト名
-$3 = CRON[812]:                      ← (3) タグ（Step 1 で取り出す部分）
-$4 = (root)                          ← ここから (4) メッセージ本文
-$5 = CMD
-$6 = (run-parts
-$7 = /etc/cron.hourly)</code></pre>
-</section>
-<section id="step-2sed-で-pid-と記号を落とす" class="level3">
-<h3 class="anchored" data-anchor-id="step-2sed-で-pid-と記号を落とす">Step 2：sed で PID と記号を落とす</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sed</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'s/\[[0-9]*\]:*$//; s/:$//'</span></span></code></pre></div></div>
-<p><code>;</code> で区切られた2つの置換が，各行に左から順に適用されます．どちらも「見つかった部分を空文字に置き換える」，つまり削除です．この時点で各行には <code>$3</code> のタグしか残っていないので，<code>$</code> は「タグの末尾」を意味します．</p>
-<p><span class="mini-section">置換1：<code>s/\[[0-9]*\]:*$//</code>（PID 部分を消す）</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>部品</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>\[</code></td>
-<td>文字としての <code>[</code>（<code>\</code> を付けないと文字クラスの開始と解釈される）</td>
-</tr>
-<tr class="even">
-<td><code>[0-9]*</code></td>
-<td>数字が0文字以上</td>
-</tr>
-<tr class="odd">
-<td><code>\]</code></td>
-<td>文字としての <code>]</code></td>
-</tr>
-<tr class="even">
-<td><code>:*</code></td>
-<td><code>:</code> が0個以上</td>
-</tr>
-<tr class="odd">
-<td><code>$</code></td>
-<td>行末</td>
-</tr>
-</tbody>
-</table>
-<p>たとえば <code>CRON[812]:</code> は <code>CRON</code> になり，<code>systemd[1]:</code> は <code>systemd</code> になります．<code>kernel:</code> には <code>[...]</code> がないので変わりません．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="./figures/sed-pid-removal.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="置換1は末尾の [PID]: にマッチした部分だけを削除する．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/figures/sed-pid-removal.svg" class="img-fluid figure-img" alt="置換1は末尾の [PID]: にマッチした部分だけを削除する．"></a></p>
-<figcaption>置換1は末尾の <code>[PID]:</code> にマッチした部分だけを削除する．</figcaption>
-</figure>
-</div>
-<p><span class="mini-section">置換2：<code>s/:$//</code>（末尾のコロンを消す）</span></p>
-<p>置換1で <code>kernel:</code> のように PID がないタグが残るので，末尾の <code>:</code> だけを消して <code>kernel</code> にします．<code>CRON</code> は置換1ですでにコロンが消えているので，ここでは何も起きません．</p>
-<p><span class="mini-section">なぜこの処理が必要か</span></p>
-<p>PID はプロセスを起動するたびに変わります．sed を通さないと <code>CRON[812]:</code>，<code>CRON[813]:</code>，<code>CRON[9041]:</code> などがすべて別のものとして数えられ，件数が細かく分かれてしまいます．sed で PID と記号を落とせば，すべてが <code>CRON</code> という1つの名前に揃い，プログラム単位で数えられます．</p>
-</section>
-<section id="注意点" class="level3">
-<h3 class="anchored" data-anchor-id="注意点">注意点</h3>
-<ul>
-<li><strong><code>$3</code> が正しく効くのはタイムスタンプが ISO 形式のときだけ．</strong> 新しい rsyslog の既定（Ubuntu 23.10 以降など）では，行が <code>2026-11-22T03:15:01... host CRON[812]: ...</code> という形になり，<code>$3</code> がプロセス名になる．昔ながらの <code>Nov 22 03:15:01 host CRON[812]:</code> 形式だと <code>$3</code> は時刻（<code>03:15:01</code>）になるので，<code>$5</code> に変える必要がある．結果に時刻が並んだら，この形式の違いが原因．</li>
-<li><strong><code>sudo awk '{print $3}' /var/log/syslog*</code> のように awk に直接ファイルを渡すと，圧縮された世代を正しく読めない．</strong> logrotate の <code>delaycompress</code> 設定では，圧縮されないのは <code>syslog</code> と <code>syslog.1</code> だけで，<code>.2</code> 以降は <code>syslog.2.gz</code> のように gzip 圧縮される．awk は圧縮データをテキストとして読むため，意味のない文字列が集計に混ざる．<code>zcat -f</code> で展開してから流せば，圧縮の有無を気にせずに済む．</li>
-<li><code>syslog*</code> は <code>sudo</code> が動く前に自分のシェルで展開される．<code>/var/log</code> の一覧は一般ユーザーでも見られるので，ファイル名の展開はそのまま動く．</li>
-<li>連結の順序（<code>syslog</code>，<code>syslog.1</code>，<code>syslog.10.gz</code>，<code>syslog.2.gz</code>，… のような名前順）は時系列どおりではないが，件数を数えるだけなので結果には影響しない．</li>
-<li><code>systemd[1]:</code> と <code>systemd:</code> のように表記が揺れていても，Step 2 で同じ名前に揃うので，まとめて数えられる．</li>
-</ul>
-</section>
-</section>
-<section id="用語集" class="level2">
-<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
-<div class="glossary-container">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb6-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span></span>
-<span id="cb6-2"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> セレクタ（selector）</span></span>
-<span id="cb6-3"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb6-4">      rsyslog の振り分けルール1行のうち，左側に書く「どのメッセージを対象にするか」の指定．`facility.priority` の形で書き，`kern.*`（`kern` facility の全 priority）や `mail.err`（`mail` facility の `err` 以上）のように，メッセージの出どころ（facility）と重要度（priority）の組み合わせで対象を選ぶ．`,` で facility をまとめ，`;` で複数のセレクタを並べられる．`auth,authpriv.none` のように `.none` を付けると，その facility を対象から除外する．</span>
-<span id="cb6-5"></span>
-<span id="cb6-6"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> アクション（action）</span></span>
-<span id="cb6-7"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb6-8">      rsyslog の振り分けルール1行のうち，右側に書く「セレクタに当てはまったメッセージをどう処理するか」の指定．主に書き込み先のファイルを書き（例：`/var/log/auth.log`），そのファイルに追記する．ほかに，`:omusrmsg:*` のようにログイン中の全ユーザーの端末へ表示するものや，別のサーバーへ転送するものもある．1つのメッセージが複数のルールのセレクタに当てはまれば，それぞれのアクションが実行される．</span></code></pre></div></div>
-</div>
-</section>
-<section id="references" class="level2">
-<h2 class="anchored" data-anchor-id="references">References</h2>
-<ul>
-<li><a href="../../posts/2026-11-19-truncate-command/index.html">truncate command: 肥大化した /var/log/syslog を空にする</a></li>
-</ul>
-
-
-</section>
-
- ]]></description>
-  <category>Linux</category>
-  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-20-syslog-files/</guid>
-  <pubDate>Fri, 20 Nov 2026 00:00:00 GMT</pubDate>
 </item>
 </channel>
 </rss>
