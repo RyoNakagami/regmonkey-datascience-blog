@@ -1,0 +1,199 @@
+---
+title: "手動ダウンロードした deb ファイルのバージョンを確認する"
+author: "Ryo Nakagami"
+date: "2026-12-15"
+date-modified: "2026-12-15"
+categories: [Ubuntu]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- ダウンロードした `.deb` のバージョンは，インストール前でも `dpkg-deb -f <file>.deb Version` で確認できる
+- パッケージ名・アーキテクチャ・依存関係までまとめて見るなら `dpkg-deb -I <file>.deb`
+- インストール済みの版は `dpkg-query -W -f='${Version}\n' <package>` で確認する
+
+:::
+
+## やりたいこと
+
+[Question]{.mini-section}
+
+Docker Desktop のように，apt リポジトリではなく公式サイトから `.deb` を手動ダウンロードして入れるソフトウェアがあるとします．
+このとき次のような疑問が浮かぶと思います
+
+1. いま手元にある `docker-desktop-amd64.deb` は何というバージョンなのか？
+2. すでに入っている Docker Desktop より新しいのか？
+
+ファイル名に版番号が含まれていないので，ファイル名からは判断できません．
+とはいえ，確認のためだけにインストールするのも本末転倒．
+
+[Solution]{.mini-section}
+
+- `.deb` は中にメタデータ（control ファイル）を持っているので，それを読めばインストールせずにバージョンがわかる
+- ファイルのメタデータ確認のコマンドが `dpkg-deb` で，インストール済みの側を調べるのが `dpkg-query` 
+
+## 前提: `dpkg-deb` と `dpkg-query` の役割の違い
+
+
+::: {.callout-note}
+### TL;DRs
+
+- 「これから入れるもの」は `dpkg-deb`，「もう入っているもの」は `dpkg-query`，
+
+:::
+
+:::: {.no-border-top-table}
+
+| コマンド | 見ている対象 | 典型的な用途 |
+| --- | --- | --- |
+| `dpkg-deb` | `.deb` **ファイル**そのもの | ダウンロードしたパッケージの中身・メタデータの確認，展開 |
+| `dpkg-query` | dpkg の**パッケージデータベース**（`/var/lib/dpkg/status`） | インストール済みパッケージの版・状態の確認 |
+| `dpkg` | 両方（フロントエンド） | インストール・削除．`dpkg -I` などは内部で `dpkg-deb` に委譲される |
+: {tbl-colwidths="[20,40,40]"}
+
+::::
+
+## `dpkg-deb`: `.deb` ファイルを調べる
+
+| オプション | 長い形式 | 出力 |
+| --- | --- | --- |
+| `-f file [field...]` | `--field` | 指定フィールドの値（1つなら値のみ，複数なら `Field: value`） |
+| `-I file [control-file...]` | `--info` | パッケージ情報の要約と control の内容 |
+| `-W file` | `--show` | `パッケージ名<TAB>バージョン`（`--showformat` で変更可） |
+
+なお `dpkg -I` / `dpkg -f` / `dpkg -c` は内部で `dpkg-deb` を呼んでいるだけなので，どちらを使っても結果は同じです．
+
+
+### `-f` (`--field`): 指定したフィールドだけを取り出す
+
+バージョンだけ知りたいときに使う
+
+```bash
+dpkg-deb -f docker-desktop-amd64.deb Version
+```
+
+Docker Desktop の場合は `4.xx.x-ビルド番号` の形式で表示され，ハイフンより前が Docker Desktop のバージョンです．
+
+フィールド名を1つだけ指定すると**値だけ**が出力されるので，シェル変数に入れるのに向いています．
+複数指定すると `Field: value` 形式になり，フィールド名を省略すると control ファイル全体が出力されます．
+
+```bash
+% dpkg-deb -f jq_1.7.1-3ubuntu0.24.04.3_amd64.deb Version
+1.7.1-3ubuntu0.24.04.3
+
+% dpkg-deb -f jq_1.7.1-3ubuntu0.24.04.3_amd64.deb Package Version Architecture
+Package: jq
+Version: 1.7.1-3ubuntu0.24.04.3
+Architecture: amd64
+```
+
+::: {.callout-warning}
+## 存在しないフィールドを指定してもエラーにならない
+
+- `dpkg-deb -f file.deb Foo` のように存在しないフィールド名を指定しても，空行が出力されるだけで終了コードは `0`
+- スクリプトで使う場合は，フィールド名のタイポ（例: `version` ではなく `Version`）に気づきにくい点に注意が必要
+
+:::
+
+### `-I` (`--info`): メタデータをまとめて表示する
+
+パッケージ名・アーキテクチャ・依存関係なども含めて一覧したいときに使用
+
+```bash
+dpkg-deb -I docker-desktop-amd64.deb
+```
+
+```bash
+% dpkg-deb -I jq_1.7.1-3ubuntu0.24.04.3_amd64.deb
+ new Debian package, version 2.0.
+ size 65786 bytes: control archive=930 bytes.
+     878 bytes,    24 lines      control
+     352 bytes,     6 lines      md5sums
+ Package: jq
+ Version: 1.7.1-3ubuntu0.24.04.3
+ Architecture: amd64
+ Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+ Installed-Size: 113
+ Depends: libc6 (>= 2.38), libjq1 (= 1.7.1-3ubuntu0.24.04.3)
+ Section: utils
+ ...
+```
+
+冒頭には control アーカイブに含まれるファイル一覧が出ます．
+`postinst`（インストール後に実行されるスクリプト）などがあればここに並ぶので，「インストール時に何が実行されるか」を事前に確認する入口にもなります．
+個別のファイルは `dpkg-deb -I file.deb postinst` のように名前を指定すると中身を表示できます．
+
+`Depends` を見ておくと，`apt install` 時に追加で何が入るかの見当がつきます．
+
+### `-W` (`--show`): 1行で名前と版を出す
+
+`dpkg-deb -W` はパッケージ名とバージョンをタブ区切りで1行に出力します．
+`--showformat` で出力形式を指定でき，書式は後述の `dpkg-query -f` と共通です．
+
+```bash
+% dpkg-deb -W jq_1.7.1-3ubuntu0.24.04.3_amd64.deb
+jq	1.7.1-3ubuntu0.24.04.3
+
+% dpkg-deb -W --showformat='${Package} ${Version} ${Architecture}\n' jq_1.7.1-3ubuntu0.24.04.3_amd64.deb
+jq 1.7.1-3ubuntu0.24.04.3 amd64
+```
+
+## `dpkg-query`: インストール済みの版を調べる
+
+すでに Docker Desktop が入っていて，ダウンロードした版がそれより新しいかを比べたい場合は，インストール済みの版をこちらで確認できます．
+
+```bash
+dpkg-query -W -f='${Version}\n' docker-desktop
+```
+
+- `-W` (`--show`) が「パッケージを表示する」
+- `-f` (`--showformat`) がその書式指定
+- 書式文字列は `${...}` をシェルに展開させないため，**シングルクォート**で囲みます．
+
+```bash
+% dpkg-query -W -f='${Version}\n' jq
+1.7.1-3ubuntu0.24.04.3
+
+% dpkg-query -W jq                  # 書式省略時は dpkg-deb -W と同じタブ区切り
+jq	1.7.1-3ubuntu0.24.04.3
+
+% dpkg-query -s jq | head -4        # -s (--status): 詳細ステータス
+Package: jq
+Status: install ok installed
+Priority: optional
+Section: utils
+```
+
+### 「バージョンが出る」≠「インストールされている」
+
+`dpkg-query -W` は，パッケージ DB にエントリがあれば版を出力します．
+`apt remove` で削除した（`purge` していない）パッケージは設定ファイルだけが残った `rc` 状態で DB に残るため，**アンインストール済みなのにバージョンが表示されます**．
+
+```bash
+% dpkg-query -W -f='${Version}\n' acpi-support
+0.144
+
+% dpkg-query -W -f='${db:Status-Abbrev} ${db:Status-Status} ${Version}\n' jq acpi-support
+ii  installed 1.7.1-3ubuntu0.24.04.3
+rc  config-files 0.144
+```
+
+`${db:Status-Abbrev}` は `dpkg -l` の先頭2文字と同じ表記で，`ii` ならインストール済み，`rc` なら削除済み（設定ファイルのみ残存）です．
+状態まで判定したいときは `${db:Status-Status}` が `installed` かどうかを見ます．
+
+一方，DB にまったく存在しないパッケージは終了コード `1` になります．
+
+```bash
+% dpkg-query -W -f='${Version}\n' no-such-pkg
+dpkg-query: no packages found matching no-such-pkg
+% echo $?
+1
+```
