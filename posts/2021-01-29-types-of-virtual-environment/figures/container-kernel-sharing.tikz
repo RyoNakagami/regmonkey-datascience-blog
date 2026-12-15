@@ -1,0 +1,75 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    plain/.style={block, fill=white},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=8pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- 列（ホスト／コンテナ1／コンテナ2） ----
+  \foreach \c/\x in {h/2.6, a/8.0, b/13.4} {
+    \coordinate (c\c) at (\x,0);
+  }
+  % アプリ層
+  \node[plain, minimum width=4.4cm] (apph) at (2.6,5.9) {ホストのプロセス\\（sshd，dockerd など）};
+  \node[plain, minimum width=4.4cm] (appa) at (8.0,5.9) {アプリ\\（例：CentOS 向けの業務アプリ）};
+  \node[plain, minimum width=4.4cm] (appb) at (13.4,5.9) {アプリ\\（例：Python スクリプト）};
+  % ユーザーランド層
+  \node[block, minimum width=4.4cm, minimum height=1.5cm] (ulh) at (2.6,4.1)
+    {Ubuntu のユーザーランド\\[2pt]{\footnotesize apt・glibc・bash・/etc …}};
+  \node[block, minimum width=4.4cm, minimum height=1.5cm] (ula) at (8.0,4.1)
+    {CentOS のユーザーランド\\[2pt]{\footnotesize yum/rpm・CentOS 版 glibc・/etc …}};
+  \node[block, minimum width=4.4cm, minimum height=1.5cm] (ulb) at (13.4,4.1)
+    {Alpine のユーザーランド\\[2pt]{\footnotesize apk・musl libc・busybox …}};
+  % カーネル層
+  \node[accent, minimum width=15.2cm, minimum height=1.3cm] (kern) at (8.0,1.5)
+    {Linux カーネル（ホスト Ubuntu のもの．全員でこの1つを共有）\\[2pt]
+     {\footnotesize namespaces で「見える範囲」を分離，cgroups で CPU・メモリを制限}};
+  % ハードウェア
+  \node[block, fill=white, draw=darkgray, minimum width=15.2cm, minimum height=0.8cm] (hw) at (8.0,0)
+    {\footnotesize ハードウェア（CPU・メモリ・ディスク・NIC）};
+  % ---- システムコール ----
+  \foreach \c in {h, a, b} {
+    \draw[wire] (ul\c.south) -- (ul\c.south |- kern.north)
+      node[midway, right, sig] {システムコール};
+    \draw[draw=navy] (app\c.south) -- (ul\c.north);
+  }
+  % ---- コンテナのゾーン ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(appa)(ula)] (za) {};
+    \node[zone, fit=(appb)(ulb)] (zb) {};
+  \end{scope}
+  \node[zlabel] at (za.north) {コンテナ1：centos イメージ};
+  \node[zlabel] at (zb.north) {コンテナ2：alpine イメージ};
+  \node[zlabel, text=darkgray] at (apph.north |- za.north) {ホスト（Ubuntu）};
+  % ---- 左のブレース ----
+  \draw[draw=darkgray, decorate, decoration={brace, amplitude=6pt}]
+    (-0.25,3.15) -- (-0.25,6.65)
+    node[midway, left=10pt, note, align=right, text=navy]
+      {{\bfseries ディストリの}\\{\bfseries 違いはここ}\\{\footnotesize （コンテナでは}\\{\footnotesize イメージが持つ）}};
+  \draw[draw=darkgray, decorate, decoration={brace, amplitude=6pt}]
+    (-0.25,-0.45) -- (-0.25,2.2)
+    node[midway, left=10pt, note, align=right, text=navy]
+      {{\bfseries ホストが}\\{\bfseries 提供する部分}};
+  % ---- 補足 ----
+  \node[note, anchor=north west] at (0.4,-0.75)
+    {※ CentOS コンテナ内で uname -r を実行すると，表示されるのはホスト Ubuntu のカーネル版．\\
+     一方で yum や /etc/redhat-release は CentOS のものが見える．};
+  \node[font=\scriptsize, text=darkgray, anchor=north west] at (0.4,-1.75)
+    {参考：Docker Community Forums “How is this possible? CentOS container on Ubuntu”};
+\end{tikzpicture}
