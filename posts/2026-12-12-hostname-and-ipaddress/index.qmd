@@ -3,7 +3,7 @@ title: "hostname -i はなにを返しているのか？"
 author: "Ryo Nakagami"
 date: "2026-12-12"
 date-modified: "2026-12-14"
-categories: [network, Linux]
+categories: [network, Linux, Ubuntu]
 lightbox: true
 comments:
   utterances:
@@ -16,8 +16,8 @@ comments:
 ::: {.callout-note}
 ## TL;DRs
 
-- 想定環境は Ubuntu（Debian 系）
-- `hostname` はカーネルが持つホスト名を表示するコマンド．`sudo hostname X` での変更は再起動で消え，永続化するには `/etc/hostname`（`hostnamectl`）を書き換える
+- `hostname` はカーネルが持つホスト名を表示するコマンド
+- `sudo hostname X` での変更は再起動で消え，永続化するには `/etc/hostname`（`hostnamectl`）を書き換える必要あり
 - `hostname -i` は NIC のアドレスを読むのではなく，**自分のホスト名を名前解決した結果**（多くは `/etc/hosts` の値）を返す
 - Debian/Ubuntu の既定ではホスト名が `/etc/hosts` の `127.0.1.1` の行に書かれるので，LAN につながっていても `127.0.1.1` が返る
 - NIC に割り当てられたアドレスが欲しいときは `hostname -I` か `ip -br addr` を使う
@@ -167,21 +167,6 @@ hosts:          files mdns4_minimal [NOTFOUND=return] dns myhostname
 図をすっきりさせるため，NSS の行は `files ... dns` と短くしています．
 実際の Ubuntu では `mdns4_minimal` や `myhostname` も並んでいますが，`files` で見つかればそれらは使われません．
 
-[127.0.0.1 が返るのはどんなときか]{.mini-section}
-
-以上から，`hostname -i` が `127.0.0.1` を返すのは次のどちらかの場合です．
-
-- `/etc/hosts` の `127.0.0.1 localhost hogehoge` のように，ホスト名が `127.0.0.1` の行に書かれている
-- ホスト名そのものが `localhost` になっている
-
-Debian/Ubuntu の既定では，ホスト名は `127.0.1.1` の行に書かれます．
-その場合は `127.0.1.1` が返ります．
-
-```bash
-% cat /etc/hosts
-127.0.0.1       localhost
-127.0.1.1       hogehoge
-```
 
 ### NICにアサインされたIPアドレスと異なる理由
 
@@ -290,6 +275,67 @@ sudo hostnamectl set-hostname host01.example.com
 
 なお，systemd 環境では起動時に `hostname` コマンドを実行する代わりに，systemd 自身が `/etc/hostname` を読み込んで `sethostname(2)` を呼びます．
 仕組み(設定ファイル → カーネル)は同じです．
+
+:::
+
+## Appendix: `/etc/hosts` の書式
+
+::: {#def- .custom_problem .blog-custom-border}
+### `/etc/hosts` ファイル
+
+- ホスト名と IP アドレスの対応を1行に1つずつ書いた，ローカルの名前解決用のテキストファイル．
+- NSS の `hosts:` 行の `files` が参照するのはこのファイル
+
+:::{.code-block}
+
+```ini
+IPアドレス 正式なホスト名 別名 ...
+```
+
+:::
+
+- 各フィールドは1つ以上の空白またはタブで区切る
+- 2番目のフィールドを**正式なホスト名**（canonical name）とし，3番目以降は同じアドレスを指す**別名**（alias）とする
+- `#` から行末まではコメントとして無視する
+- IPv4 と IPv6 のアドレスはどちらも書ける
+
+:::
+
+[Ubuntu の既定の `/etc/hosts`]{.mini-section}
+
+Ubuntu をインストールした直後の `/etc/hosts` は，おおむね次のようになっています．
+
+```ini
+127.0.0.1       localhost
+127.0.1.1       kirby-Desktop
+
+# The following lines are desirable for IPv6 capable hosts
+::1     ip6-localhost ip6-loopback
+fe00::0 ip6-localnet
+ff00::0 ip6-mcastprefix
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+```
+
+2行目の `127.0.1.1 kirby-Desktop` が，本文で見た `hostname -i` が `127.0.1.1` を返す原因の行です．
+インストーラがホスト名をここに書き込むので，ネットワークにつながっていなくても自分のホスト名を名前解決できます．
+
+[固定 IP のマシンでは実在するアドレスを書く]{.mini-section}
+
+`127.0.1.1` は，インストール時にアドレスが決まっていない DHCP のマシンのための仮のアドレスです．
+固定 IP を割り当てたサーバーでは，`127.0.1.1` の行を NIC の実際のアドレスに書き換えておくと，`hostname -i` もそのアドレスを返すようになります．
+
+```ini
+127.0.0.1       localhost
+192.168.1.20    gpu-server01.lab.example gpu-server01
+```
+
+::: {.callout-note}
+## 書き換えはすぐに反映される
+
+`/etc/hosts` は名前解決のたびに読まれるので，保存すればすぐに反映され，再起動は要りません．
+反映されたかどうかは `getent hosts <名前>` で確認できます．
+なお，`dig` や `nslookup` は DNS だけに問い合わせるので，`/etc/hosts` に書いた内容は結果に出ません．
 
 :::
 
