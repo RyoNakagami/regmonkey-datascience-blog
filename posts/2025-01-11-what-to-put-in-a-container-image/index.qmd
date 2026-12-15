@@ -1,0 +1,385 @@
+---
+title: "Docker イメージファイルに含めるもの・含めないもの"
+author: "Ryo Nakagami"
+date: "2025-01-11"
+date-modified: "2026-12-15"
+categories: [docker, 方法論, coding]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- コードは，開発時はイメージから分離し，配布時はコミット単位で固定する
+- sensitiveな情報，環境ごとの設定，永続データは，イメージに入れず実行時に外から与える
+- 誤ってイメージに入れた秘密情報は，後のレイヤーで消しても残る．鍵を無効化して再発行する
+- `RUN git clone` やブランチ名の指定ではなく，コミットSHAでコードを固定する
+
+:::
+
+## はじめに
+
+::: {#exr- .custom_problem .blog-custom-border}
+### なにをDockerfileに書くべきか 
+
+- Docker イメージに何を入れるかは，Dockerfile を書くたびに迷うポイント
+
+:::
+
+この問題に対する基本方針は以下です
+
+- イメージに入れるのは「ベースイメージ・依存ライブラリ・特定コミットのコード」の3つだけ
+- 秘密情報・環境ごとの設定・永続データは，コンテナを起動するときに外から与える
+
+![コードは Git からビルド時に取り込み，秘密情報・設定・データは実行時に外から与える](figures/image-boundary.svg){width="100%" fig-align="center"}
+
+以下のセクションでは，上記の基本方針の背景となるRulesを紹介していきます．
+
+
+## RULE 1: イメージは開発の場ではなく，ビルドの成果物として扱う
+
+### 正本は Git に置く
+
+- 頻繁に変わるコードは，Git リポジトリで変更し，レビューし，履歴を残す
+- イメージに入れるのは，特定のコミットから取り出したスナップショットだけ
+- コンテナの中でコードを編集すると，その変更はレビューも履歴も残らないまま，コンテナを消した時点で失われるリスクがある．
+
+### 配布時は一つに固定する
+
+- コードと実行環境（OS，ランタイム，依存ライブラリ）は，変わる頻度も変わる理由も違うため，開発中は別々に管理．
+- 一方で配布するときは，両者を一つのイメージに固定し，そのイメージがどのコミットから作られたのかを追跡できるようにしておく
+- 追跡には，OCI Image Spec が定めるラベル `org.opencontainers.image.revision` にコミットSHAを書き込む方法を検討すること（[RULE 6 の雛形](#rule6-template)を参照）．
+
+### 直すときは作り直す
+
+- 動いているコンテナの中は直さない（ビルド・リリース・実行の分離）
+- 修正は Git にコミットし，新しいイメージをビルドして，コンテナごと置き換える
+
+## RULE 2: 漏れると困る・環境で変わる・実行中に変わる・実行に不要なものは含めない
+
+イメージに含めるかどうかは，次の4つの観点で判断します．
+どれか1つにでも当てはまれば，イメージには含めません．
+
+- 漏れると困るか（秘密情報）
+- 環境で変わるか（環境ごとの設定）
+- 実行中に変わるか（永続データ）
+- 実行に不要か（ビルド専用のツール，便利なだけのパッケージ，無関係なファイル）
+
+![4つの問いのどれかに当てはまるものはイメージから外し，代わりの置き場所を使う](figures/exclude-list.svg){width="95%" fig-align="center"}
+
+具体的な対象と，その代わりの置き場所は次の表のとおりです．
+
+| 含めないもの | 理由 | 代わりの置き場所 | 参照 |
+|---|---|---|---|
+| 秘密情報（APIキー，SSH鍵，`.env`） | `ARG` や `ENV` で渡した値は，完成したイメージから読み取れる | ビルド時は secret mount か SSH mount．実行時は実行基盤のシークレット機能などで注入 | [Build secrets](https://docs.docker.com/build/building/secrets/) |
+| 環境ごとの設定（接続先URLなど） | コードは共通でも，設定はデプロイ先によって変わる | 環境変数，設定ファイルのマウント | [12factor: Config](https://12factor.net/config) |
+| 実行中に変わるデータ（DB，アップロード，ログ） | コンテナを消すと，書き込み層の内容も失われる | volume，外部ストレージ．ログは標準出力へ | [Storage drivers](https://docs.docker.com/engine/storage/drivers/) |
+| ビルド専用のツール，中間生成物 | 実行には使わず，サイズだけが増える | multi-stage build のビルド用ステージ | [Best practices](https://docs.docker.com/build/building/best-practices/) |
+| 「あると便利」なパッケージ（エディタなど） | 依存関係，サイズ，ビルド時間が増える | 開発用ステージ | [Best practices](https://docs.docker.com/build/building/best-practices/) |
+| ビルドに無関係なファイル（`.git`，`node_modules`，一時ファイル） | ビルドへの転送量が増え，`COPY . .` で意図せず混入する | `.dockerignore` で除外 | [Optimize cache](https://docs.docker.com/build/cache/optimize/) |
+| 大きなデータセット，学習済みモデル | コードと更新周期が違い，配布も重くなる | オブジェクトストレージ，volume |  |
+
+: イメージに含めないものと，代わりの置き場所 {tbl-colwidths="[24,28,30,18]"}
+
+
+## RULE 3: 誤って入れた秘密情報は，後から消してもイメージに残る
+
+イメージはレイヤーを下から積み重ねた構造をしています．
+後の `RUN` でファイルを削除しても，それは「上のレイヤーで削除したことを記録する」だけで，前のレイヤーの中身は消えません．
+コンテナから見るとファイルは消えていますが，イメージのサイズにも含まれたままで，`docker save` で書き出したレイヤーを展開すれば中身を取り出せます．
+
+![COPY した秘密情報は，次の RUN で消してもレイヤー2に残り，docker save で取り出せる](figures/layer-residue.svg){width="100%" fig-align="center"}
+
+元にしたガイドラインの検証でも，`COPY` した秘密情報を次の `RUN` で消したイメージから，`docker save` したレイヤーを展開して中身を取り出せました．
+
+::: {.callout-warning}
+## 誤って入れてしまったら
+
+- ファイルを消して再ビルドするだけでは済ませず，その鍵やトークンを無効化して再発行
+- レジストリに push 済みなら，そのイメージを取得した人は誰でも中身を取り出せる状態にあったと想定して動く
+
+:::
+
+ビルド中に秘密情報が必要な場合は，secret mount を使います．
+値はその `RUN` の間だけファイル（または環境変数）として見え，イメージには残りません．
+
+```{.dockerfile filename="Dockerfile"}
+# fetch-assets.sh は API_TOKEN を使う処理の例
+RUN --mount=type=secret,id=api_token,env=API_TOKEN \
+    ./fetch-assets.sh
+```
+
+```bash
+# ビルド（値は環境変数 API_TOKEN から渡す）
+docker build --secret id=api_token,env=API_TOKEN -t app .
+```
+
+## RULE 4: コードの入れ方は，場面に応じて選ぶ
+
+| 場面 | 方法 | 補足 |
+|---|---|---|
+| 同じリポジトリに Dockerfile がある（基本） | CI で対象コミットを checkout して `COPY` | 手元でビルドすると未コミットの変更も入る．配布用は必ず CI で作る |
+| Dockerfile が別リポジトリにある | コミットSHAを固定して `ADD <git URL>` | イメージに git は不要．`.git` も標準で除外される |
+| 開発中 | bind mount か Compose Watch | 保存した変更がすぐコンテナに反映され，作り直しを減らせる |
+| 使い捨ての検証環境 | 起動時の `git clone` も可 | 本番では使わない．起動時刻でコードが変わり，起動が Git サーバーの稼働に左右される |
+
+: 場面ごとのコードの入れ方 {tbl-colwidths="[25,30,45]"}
+
+開発中にコードを毎回イメージへ焼き直す必要はありません．
+bind mount でホストのディレクトリをコンテナに見せるか，Compose Watch でファイルの変更をコンテナに同期すれば，コードとイメージを分離したまま開発できます．
+イメージにコードを固定するのは，配布するときだけです．
+
+## RULE 5: コードはブランチ名ではなく，コミットSHAで固定する
+
+`RUN` 命令のビルドキャッシュは，命令の文字列だけで判定されます．
+`RUN git clone <URL>` と書くと，リポジトリが進んでも命令文が同じなので，前回 clone した内容がキャッシュから使い回されます．
+つまり，コードを更新したつもりでも古いコードのままイメージができてしまいます．
+
+`ADD <URL>#main` のようにブランチ名を指定すると，ビルドの時点で main が指すコミットを取得するので新しいコードは入ります．
+ただし，ビルドした日によって中身が変わるため，同じ Dockerfile から同じイメージを再現できません．
+`ADD <URL>#<コミットSHA>` と書けば，キャッシュの判定にも取得するコードにも SHA が使われ，常に同じコードになります．
+
+![RUN git clone はキャッシュが命令文で判定されるため古いコードが残り，SHA を指定した ADD だけが常に同じコードを取り込む](figures/git-clone-cache.svg){width="100%" fig-align="center"}
+
+| 書き方 | 更新後のビルド結果 | 同じ入力で再現できるか | `.git` |
+|---|---|---|---|
+| `RUN git clone <URL>` | v1 のまま | できない．キャッシュの有無で変わる | 残る |
+| `ADD <URL>#main` | v2 | できない．ビルドした日で変わる | 入らない |
+| `ADD <URL>#<コミットSHA>` | v2（新しい SHA を指定） | コードは常に同じ | 入らない |
+
+: RUN git clone と ADD の比較
+
+SHA で固定されるのはコードだけです．
+ベースイメージと依存ライブラリのバージョンは，別途固定します．
+
+## RULE 6: 変更の少ないものから順にレイヤーを重ねる
+
+- ビルドキャッシュは上から順に判定され，ある命令の入力が変わると，その命令以降のレイヤーはすべて作り直される．
+- そのため，変更の少ない依存ライブラリを先に入れ，頻繁に変わるコードを最後に入れる．
+
+こうしておくと，コードだけを変更したときは依存ライブラリの層がキャッシュから再利用されます．
+
+![コードを最後に COPY すれば依存ライブラリの層を再利用でき，先に COPY すると毎回 pip install が走る](figures/layer-order.svg){width="100%" fig-align="center"}
+
+以下の雛形は，`OWNER/REPO` と起動コマンドを置き換えて使います．
+
+### 同じリポジトリの場合：COPY {#rule6-template}
+
+CI でチェックアウトした直後に実行します．
+
+```{.dockerfile filename="Dockerfile"}
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim
+WORKDIR /app
+
+# 変更の少ない依存関係を先に入れる
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 頻繁に変わるコードは最後
+COPY . .
+
+ARG GIT_SHA
+LABEL org.opencontainers.image.source="https://github.com/OWNER/REPO" \
+      org.opencontainers.image.revision="${GIT_SHA}"
+CMD ["python", "-m", "app"]
+```
+
+```bash
+docker build --build-arg GIT_SHA="$(git rev-parse HEAD)" \
+  -t app:"$(git rev-parse --short HEAD)" .
+```
+
+### 別リポジトリの場合：ADD
+
+`GIT_SHA` を渡し忘れると，既定ブランチでビルドされるのではなく，存在しない参照を指定したことになってビルドが失敗します．
+意図しないコミットでイメージが作られるのを防ぐための書き方です．
+
+```{.dockerfile filename="Dockerfile"}
+# syntax=docker/dockerfile:1
+FROM scratch AS src
+ARG GIT_SHA
+# 未指定なら存在しない参照になり，ここで失敗する
+ADD https://github.com/OWNER/REPO.git#${GIT_SHA:-GIT_SHA_is_required} /src
+
+FROM python:3.12-slim
+WORKDIR /app
+COPY --from=src /src/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=src /src/ ./
+
+ARG GIT_SHA
+LABEL org.opencontainers.image.source="https://github.com/OWNER/REPO" \
+      org.opencontainers.image.revision="${GIT_SHA}"
+CMD ["python", "-m", "app"]
+```
+
+```bash
+# main の最新コミットを SHA に解決してから渡す
+SHA="$(git ls-remote https://github.com/OWNER/REPO.git refs/heads/main | cut -f1)"
+docker build --build-arg GIT_SHA="$SHA" -t app:"$SHA" .
+```
+
+private repository では，URL を `git@github.com:OWNER/REPO.git` にして `--ssh default` を付けるか，HTTPS のまま `--secret id=GIT_AUTH_TOKEN` を渡します．
+
+### .dockerignore
+
+ビルドコンテキストの直下に置き，RULE 2 の「ビルドに無関係なファイル」と秘密情報を `COPY . .` から締め出します．
+
+ビルドコンテキストとは，`docker build` の最後の引数（`docker build -t app .` なら `.`）で指定したディレクトリ以下の，ビルドから参照できるファイル群です．
+ビルドクライアントは，このコンテキストのルートにある `.dockerignore` だけを読みます．
+サブディレクトリに置いた `.dockerignore` は読まれず，除外したつもりのファイルがビルダーに渡ってしまいます．
+
+![コンテキストのルートにある .dockerignore で除外したファイルは，ビルダーに渡らず COPY . . にも入らない](figures/build-context.svg){width="85%" fig-align="center"}
+
+例外として，Dockerfile と同じ場所に `<Dockerfile名>.dockerignore`（例：`Dockerfile.dockerignore`）を置くと，ルートの `.dockerignore` より優先されます．
+1つのリポジトリに複数の Dockerfile があり，Dockerfile ごとに除外対象を変えたい場合に使います．
+
+```{.gitignore filename=".dockerignore"}
+.git
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/__pycache__
+**/node_modules
+.venv
+data/
+*.log
+```
+
+## Dockerfile レビューで確認すること
+
+ここまでの RULE を，Dockerfile のレビュー観点にまとめると次のとおりです．
+プルリクエストのテンプレートに貼り付けて使えます．
+
+```markdown
+- [ ] 秘密情報を ARG，ENV，COPY で渡していない
+- [ ] 環境ごとに変わる値を書き込んでいない
+- [ ] コンテナを消しても，必要なデータが失われない
+- [ ] .dockerignore に .git，.env，データ置き場が入っている
+- [ ] ビルド専用のツールが最終ステージに残っていない
+- [ ] ブランチ名を指定した RUN git clone や，起動時の git pull がない
+- [ ] コードはコミットSHAで固定され，ラベルから SHA をたどれる
+- [ ] 依存ライブラリを先に，コードを最後に入れている
+- [ ] ベースイメージと依存ライブラリのバージョンを固定し，更新の手順がある
+```
+
+ベースイメージを digest で固定すると中身は変わらなくなりますが，セキュリティ修正も自動では入りません．
+固定した場合は，定期的に更新する手順をあわせて用意します．
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: イメージ (Image)
+    description: |
+      コンテナの元になる，読み取り専用のレイヤーを積み重ねたファイルシステムとメタデータの集まり．
+
+  - def: コンテナ (Container)
+    description: |
+      イメージの上に書き込み可能な層を1枚重ねて起動した，実行中（または停止中）のインスタンス．
+
+  - def: レイヤー (Layer)
+    description: |
+      Dockerfile の命令ごとに作られるファイルシステムの差分で，下から順に重ねてイメージを構成する．
+
+  - def: 書き込み層 (Container Layer)
+    description: |
+      コンテナごとに作られる書き込み可能な最上位の層で，コンテナを削除すると内容も消える．
+
+  - def: ビルドキャッシュ (Build Cache)
+    description: |
+      命令とその入力が前回と同じときにレイヤーを再利用する仕組みで，変更があった命令以降は作り直される．
+
+  - def: ビルドコンテキスト (Build Context)
+    description: |
+      `docker build` に渡すファイル群で，`COPY` や `ADD` が参照できる範囲になる．
+
+  - def: .dockerignore
+    description: |
+      ビルドコンテキストから除外するファイルを指定する設定ファイル．
+
+  - def: multi-stage build
+    description: |
+      1つの Dockerfile に複数の `FROM` を書き，ビルド用ステージの成果物だけを最終ステージにコピーする方法．
+
+  - def: secret mount
+    description: |
+      `RUN --mount=type=secret` で秘密情報をその命令の実行中だけ見せ，イメージに残さない仕組み．
+
+  - def: SSH mount
+    description: |
+      `RUN --mount=type=ssh` でホストの SSH エージェントをビルド中だけ使えるようにする仕組み．
+
+  - def: bind mount
+    description: |
+      ホストのディレクトリやファイルをそのままコンテナ内のパスに見せる仕組み．
+
+  - def: volume
+    description: |
+      Docker が管理する永続ストレージで，コンテナを削除してもデータが残る．
+
+  - def: Compose Watch
+    description: |
+      Docker Compose でファイルの変更を検知し，コンテナへの同期や再ビルドを自動で行う機能．
+
+  - def: コミットSHA (Commit SHA)
+    description: |
+      Git のコミットを一意に識別するハッシュ値で，ブランチ名と違い指す内容が変わらない．
+
+  - def: digest
+    description: |
+      イメージの内容から計算されるハッシュ値（`sha256:...`）で，タグと違い指す内容が変わらない．
+
+  - def: OCI Image Annotations
+    description: |
+      `org.opencontainers.image.revision` など，イメージに付けるメタデータのキーを定めた OCI の仕様．
+
+  - def: docker save
+    description: |
+      イメージをレイヤーごとの tar アーカイブとして書き出すコマンド．
+
+  - def: The Twelve-Factor App
+    description: |
+      設定の環境変数化やビルド・リリース・実行の分離など，Web アプリの設計原則を12項目にまとめた指針．
+```
+
+:::
+
+
+References
+----------
+
+- [Docker: Building best practices](https://docs.docker.com/build/building/best-practices/)
+  - multi-stage build，不要なパッケージを入れない，`.dockerignore` などイメージ作成の推奨事項
+- [Docker: Build secrets](https://docs.docker.com/build/building/secrets/)
+  - secret mount と SSH mount による秘密情報の渡し方．`ARG` / `ENV` で渡すべきでない理由
+- [Docker: Build cache invalidation](https://docs.docker.com/build/cache/invalidation/)
+  - `RUN` のキャッシュが命令の文字列で判定されることなど，キャッシュが無効になる条件
+- [Docker: Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/)
+  - 命令の順序と `.dockerignore` によるキャッシュの活用方法
+- [Docker: Build context](https://docs.docker.com/build/concepts/context/)
+  - ビルドコンテキストの定義，`.dockerignore` の置き場所と Dockerfile ごとの ignore ファイルの優先順位
+- [Docker: Dockerfile reference（ADD）](https://docs.docker.com/reference/dockerfile/#add)
+  - Git URL とコミット・ブランチ指定による `ADD` の仕様
+- [Docker: Storage drivers](https://docs.docker.com/engine/storage/drivers/)
+  - レイヤーと書き込み層の構造．コンテナ削除時に書き込み層が失われること
+- [Docker: Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
+  - ホストのディレクトリをコンテナに見せる方法
+- [Docker: Use Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/)
+  - ファイルの変更をコンテナへ自動同期する開発用の機能
+- [The Twelve-Factor App: Config](https://12factor.net/config)
+  - 環境ごとに変わる設定をコードから分離し，環境変数で与える原則
+- [The Twelve-Factor App: Build, release, run](https://12factor.net/build-release-run)
+  - ビルド・リリース・実行の段階を分け，リリースを作成後に変更しない原則
+- [OCI Image Spec: Annotations](https://github.com/opencontainers/image-spec/blob/main/annotations.md)
+  - `org.opencontainers.image.source` / `revision` などのラベルの定義

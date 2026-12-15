@@ -1,0 +1,68 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  \def\dy{0.62}
+  \tikzset{
+    fname/.style={anchor=west, font=\footnotesize\ttfamily, inner sep=2pt},
+    keep/.style={fname},
+    drop/.style={fname, text=crimsonred},
+    tag/.style={anchor=west, font=\footnotesize, inner sep=2pt},
+  }
+  % --- command
+  \node[block, fill=white, font=\footnotesize\ttfamily] (cmd) at (1.4,2.7) {docker build -t app .};
+
+  % --- directory tree (build context)
+  \node[fname, font=\footnotesize\ttfamily, text=navy] (root) at (0,0) {project/};
+  \foreach \i in {1,...,7} {
+    \draw[draw=darkgray, line width=0.5pt] (0.25,-\i*\dy+\dy-0.2) -- (0.25,-\i*\dy) -- (0.55,-\i*\dy);
+  }
+  \node[keep] (f1) at (0.6,-1*\dy) {\phantom{.dockerignore}};
+  \node[keep] (f2) at (0.6,-2*\dy) {Dockerfile};
+  \node[keep] (f3) at (0.6,-3*\dy) {requirements.txt};
+  \node[keep] (f4) at (0.6,-4*\dy) {app/};
+  \node[drop] (f5) at (0.6,-5*\dy) {.git/};
+  \node[drop] (f6) at (0.6,-6*\dy) {.env};
+  \node[drop] (f7) at (0.6,-7*\dy) {data/};
+  \node[fname, font=\footnotesize\ttfamily\bfseries, text=azureblue] at (f1.west) {.dockerignore};
+  \node[tag, text=azureblue, font=\footnotesize\bfseries] at (3.4,-1*\dy) {← 直下に置く};
+  \foreach \i in {5,6,7} { \node[tag, text=crimsonred] at (3.4,-\i*\dy) {除外}; }
+
+  \begin{scope}[on background layer]
+    \node[zone, fit=(root)(f7)(f1.west -| 5.4,0)] (zctx) {};
+  \end{scope}
+  \node[zlabel, anchor=south east] at ([xshift=-3mm]zctx.north east) {ビルドコンテキスト};
+  \draw[wire] (cmd.south) -- node[sig, right, pos=0.4] {末尾の \texttt{.} がコンテキストになる} (cmd.south |- zctx.north);
+
+  % --- builder
+  \node[block, minimum width=4.4cm, align=left, font=\footnotesize\ttfamily, anchor=west] (sent) at ([xshift=2.8cm]zctx.east |- f3)
+    {Dockerfile\\requirements.txt\\app/};
+  \node[head, above=3mm of sent] {ビルダーに渡るファイル};
+  \node[note, below=3mm of sent] {\texttt{COPY . .} で入るのは\\この3つだけ};
+  \draw[wire] (zctx.east |- sent) -- node[sig, above] {.dockerignore} node[sig, below] {で絞り込む} (sent.west);
+
+  \node[note, anchor=north] at ([yshift=-3mm]zctx.south) {サブディレクトリ（app/ など）に置いた .dockerignore は読まれない};
+\end{tikzpicture}

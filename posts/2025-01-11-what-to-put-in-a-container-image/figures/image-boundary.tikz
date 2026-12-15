@@ -1,0 +1,51 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  % --- image stack (center)
+  \node[block, minimum width=4.2cm] (base) at (0,0) {ベースイメージ\\{\footnotesize\color{darkgray} OSとランタイム（最小限）}};
+  \node[block, minimum width=4.2cm, above=3mm of base] (deps) {依存ライブラリ\\{\footnotesize\color{darkgray} コードより変更が少ない}};
+  \node[accent, minimum width=4.2cm, above=3mm of deps] (code) {アプリのコード\\{\footnotesize\color{darkgray} 特定コミットのスナップショット}};
+  \begin{scope}[on background layer]
+    \node[zone, fit=(base)(deps)(code)] (zimg) {};
+  \end{scope}
+  \node[zlabel] at (zimg.north) {イメージ（ビルドの成果物）};
+
+  % --- Git (left)
+  \node[block, minimum width=3.4cm, left=2.8cm of code] (git) {Gitリポジトリ\\{\footnotesize\color{darkgray} コードの正本}};
+  \node[note, below=2mm of git] {変更・レビュー・履歴管理は\\すべてここで行う};
+  \draw[wire] (git) -- node[sig, above] {ビルド時に} node[sig, below] {COPY / ADD} (code.west -| zimg.west);
+
+  % --- runtime (right)
+  \node[ext, minimum width=3.4cm, right=2.8cm of code] (sec) {秘密情報};
+  \node[ext, minimum width=3.4cm, below=3mm of sec] (cfg) {環境ごとの設定};
+  \node[ext, minimum width=3.4cm, below=3mm of cfg] (dat) {永続データ};
+  \begin{scope}[on background layer]
+    \node[zone, fit=(sec)(dat)] (zrun) {};
+  \end{scope}
+  \node[zlabel] at (zrun.north) {実行時に外から与える};
+  \draw[wire] (zrun.west |- deps) -- node[sig, above] {docker run 時} node[sig, below] {に注入} (zimg.east |- deps);
+\end{tikzpicture}

@@ -1,0 +1,49 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  % --- layers (center)
+  \node[block, minimum width=4.6cm] (l1) at (0,0) {レイヤー1：ベースイメージ};
+  \node[ng, minimum width=4.6cm, above=2mm of l1] (l2) {レイヤー2：id\_rsa を追加};
+  \node[block, minimum width=4.6cm, above=2mm of l2] (l3) {レイヤー3：id\_rsa を削除};
+  \begin{scope}[on background layer]
+    \node[zone, fit=(l1)(l3)] (zl) {};
+  \end{scope}
+  \node[zlabel] at (zl.north) {イメージのレイヤー（下から積む）};
+
+  % --- Dockerfile (left)
+  \node[block, fill=white, align=left, font=\footnotesize\ttfamily, minimum width=5.6cm, left=2.2cm of l2] (df)
+    {FROM python:3.12-slim\\COPY id\_rsa /root/.ssh/\\RUN rm /root/.ssh/id\_rsa};
+  \node[head, above=3mm of df] {Dockerfile};
+  \draw[wire] (df.east) -- (zl.west |- df.east);
+
+  % --- outcomes (right)
+  \node[block, minimum width=4.8cm, right=2.4cm of l3] (view) {コンテナから見ると\\id\_rsa は消えている};
+  \node[ng, minimum width=4.8cm, right=2.4cm of l1] (save) {docker save で展開すると\\レイヤー2から取り出せる};
+  \draw[wire] (zl.east |- view) -- node[sig, above] {重ねた結果} (view);
+  \draw[wire, draw=crimsonred] (l2.east) -- ++(1.2,0) |- (save.west);
+  \node[note, below=3mm of save] {対処：ファイル削除で済ませず，\\鍵を無効化して再発行する};
+\end{tikzpicture}

@@ -1,0 +1,54 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  \def\sw{5.4cm}
+  % --- good (left)
+  \node[block, minimum width=\sw, font=\footnotesize\ttfamily] (g1) at (0,0) {FROM python:3.12-slim};
+  \node[block, minimum width=\sw, font=\footnotesize\ttfamily, above=2mm of g1] (g2) {COPY requirements.txt ./};
+  \node[block, minimum width=\sw, font=\footnotesize\ttfamily, above=2mm of g2] (g3) {RUN pip install -r ...};
+  \node[accent, minimum width=\sw, font=\footnotesize\ttfamily, above=2mm of g3] (g4) {COPY . .};
+  \begin{scope}[on background layer]
+    \node[zone, fit=(g1)(g4)] (zg) {};
+  \end{scope}
+  \node[zlabel] at (zg.north) {依存を先に，コードを最後に};
+  \node[sig, anchor=west] at ([xshift=4mm]zg.east |- g4) {再実行};
+  \node[sig, anchor=west, text=azureblue] at ([xshift=4mm]zg.east |- g2) {キャッシュ再利用};
+  \draw[draw=azureblue] ([xshift=2mm]zg.east |- g1.south) -- ([xshift=2mm]zg.east |- g3.north);
+
+  % --- bad (right)
+  \node[block, minimum width=\sw, font=\footnotesize\ttfamily, right=4.4cm of g1, yshift=6.5mm] (b1) {FROM python:3.12-slim};
+  \node[accent, minimum width=\sw, font=\footnotesize\ttfamily, above=2mm of b1] (b2) {COPY . .};
+  \node[ng, minimum width=\sw, font=\footnotesize\ttfamily, above=2mm of b2] (b3) {RUN pip install -r ...};
+  \begin{scope}[on background layer]
+    \node[zone, fit=(b1)(b3)] (zb) {};
+  \end{scope}
+  \node[zlabel] at (zb.north |- zg.north) {コードを先にCOPYした場合};
+  \node[sig, anchor=west] at ([xshift=4mm]zb.east |- b2) {再実行};
+  \node[sig, anchor=west, text=crimsonred] at ([xshift=4mm]zb.east |- b3) {毎回再実行};
+
+  \node[note, below=4mm of $(zg.south)!0.5!(zb.south)$] {コードだけを変更して再ビルドした場合．変更した層より上はすべて作り直される};
+\end{tikzpicture}
