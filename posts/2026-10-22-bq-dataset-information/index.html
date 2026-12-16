@@ -1,0 +1,1605 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ja" xml:lang="ja"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Ryo Nakagami">
+<meta name="dcterms.date" content="2026-10-22">
+
+<title>BigQuery dataset情報の事前確認 – regmonkey datascience blog</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../img/favicon.ico" rel="icon">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-3218d7d29a29f08bc4fdf3802c3e3ca5.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-e016ebc5b1ceb0f96a1698ff19bcc02a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../../site_libs/bootstrap/bootstrap-dark-fa14c3ac9e520996edf2d1f50286ed76.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../../site_libs/bootstrap/bootstrap-e016ebc5b1ceb0f96a1698ff19bcc02a.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<script src="../../site_libs/quarto-contrib/pseudocode-2.4.1/pseudocode.min.js"></script>
+<link href="../../site_libs/quarto-contrib/pseudocode-2.4.1/pseudocode.min.css" rel="stylesheet">
+<script src="../../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "一致なし",
+    "search-matching-documents-text": "一致した文書",
+    "search-copy-link-title": "検索へのリンクをコピー",
+    "search-hide-matches-text": "追加の検索結果を非表示",
+    "search-more-match-text": "追加の検索結果",
+    "search-more-matches-text": "追加の検索結果",
+    "search-clear-button-title": "消去",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "検索",
+    "search-label": "サーチ"
+  }
+}</script>
+<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-EX9H7GRLTH"></script>
+
+<script type="text/javascript">
+
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-EX9H7GRLTH', { 'anonymize_ip': true});
+</script>
+<style>
+
+      .quarto-title-block .quarto-title-banner h1,
+      .quarto-title-block .quarto-title-banner h2,
+      .quarto-title-block .quarto-title-banner h3,
+      .quarto-title-block .quarto-title-banner h4,
+      .quarto-title-block .quarto-title-banner h5,
+      .quarto-title-block .quarto-title-banner h6
+      {
+        color: #ffffff;
+      }
+
+      .quarto-title-block .quarto-title-banner {
+        color: #ffffff;
+      }
+</style>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+    new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+    j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+    'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+    })(window,document,'script','dataLayer','GTM-M27Z2BWG');</script>
+    <!-- End Google Tag Manager -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&amp;display=swap" rel="stylesheet">
+<script>
+    MathJax = {
+        tex: {
+            inlineMath: [['$','$'], ['\\(','\\)']],
+            displayMath: [['$$','$$'], ['\\[','\\]']],
+            processEscapes: true,
+            processEnvironments: true,
+            tags: 'all',
+        }
+    }
+</script>
+<!-- MathJax 本体は _quarto.yml の html-math-method.url で読み込む -->
+<link rel="stylesheet" href="../../js/regmonkey_glossary_generator/regmonkey_glossary_generator.css">
+<script type="text/javascript" src="../../js/regmonkey_glossary_generator/regmonkey_glossary_generator.js"></script>
+
+
+<link rel="stylesheet" href="../../styles.css">
+<meta property="og:title" content="BigQuery dataset情報の事前確認 – regmonkey datascience blog">
+<meta property="og:description" content="日々の徒然勉強日記">
+<meta property="og:image" content="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-10-22-bq-dataset-information/figures/table-expiration.svg">
+<meta property="og:site_name" content="regmonkey datascience blog">
+<meta property="og:image:alt" content="テーブル作成時に expirationTime が1回だけ決まり，削除はこの値だけで判定される">
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">メインコンテンツにスキップ</a><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          toggle.setAttribute("aria-checked", alternate ? "true" : "false");
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+    }
+    // Hack to workaround the fact that safari doesn't
+    // properly recolor the scrollbar when toggling (#1455).
+    // Not run on load: stylesheets are set before first paint there, and
+    // scrolling would undo the scroll to a URL fragment (#14973).
+    // The one pixel nudge keeps the reader where they were.
+    const refreshSafariScrollbar = () => {
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        const scrollY = window.scrollY;
+        window.scrollTo(0, scrollY > 0 ? scrollY - 1 : 1);
+        setTimeout(() => {
+          window.scrollTo(0, scrollY);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = false;
+    const darkModeDefault = authorPrefersDark;
+      document.querySelector('link#quarto-text-highlighting-styles.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+      document.querySelector('link#quarto-bootstrap.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      refreshSafariScrollbar();
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top quarto-banner">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="ウェブサイト">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../../index.html">
+    <span class="navbar-title">Home</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="ナビゲーションを切り替える" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-bi-book" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+      <i class="bi bi-book" role="img">
+</i> 
+ <span class="menu-text"></span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-bi-book">    
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/statistics-for-regression-monkey/">
+ <span class="dropdown-text">Statistics Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/python-statisticalpackage-techniques/">
+ <span class="dropdown-text">Python package building Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/regmonkey_datavisualization/">
+ <span class="dropdown-text">Data Visualization Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/regmonkey-presentation/">
+ <span class="dropdown-text">Presentation Blog</span></a>
+  </li>  
+    </ul>
+  </li>
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../../link_list/link_table.html"> 
+<span class="menu-text">便利リンク集</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../dictionary/dict.html"> 
+<span class="menu-text">備忘録</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../FAQ/faq.html"> 
+<span class="menu-text">FAQ</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../about.html"> 
+<span class="menu-text">About</span></a>
+  </li>  
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/RyoNakagami/regmonkey-datascience-blog"> <i class="bi bi-github" role="img">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+  <li class="nav-item compact">
+    <a class="nav-link" href="../../index.xml"> <i class="bi bi-rss" role="img">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+  <button type="button" role="switch" aria-checked="false" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="ダークモードの切り替え" aria-label="ダークモードの切り替え"><i class="bi"></i></button>
+</div>
+            <div id="quarto-search" class="" title="サーチ"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<header id="title-block-header" class="quarto-title-block default page-columns page-full">
+  <div class="quarto-title-banner page-columns page-full">
+    <div class="quarto-title column-body">
+      <h1 class="title">BigQuery dataset情報の事前確認</h1>
+                                <div class="quarto-categories">
+                <div class="quarto-category">BigQuery</div>
+              </div>
+                  </div>
+  </div>
+    
+  
+  <div class="quarto-title-meta">
+
+      <div>
+      <div class="quarto-title-meta-heading">作者</div>
+      <div class="quarto-title-meta-contents">
+               <p>Ryo Nakagami </p>
+            </div>
+    </div>
+      
+      <div>
+      <div class="quarto-title-meta-heading">公開</div>
+      <div class="quarto-title-meta-contents">
+        <p class="date">2026-10-22</p>
+      </div>
+    </div>
+    
+      <div>
+      <div class="quarto-title-meta-heading">更新日</div>
+      <div class="quarto-title-meta-contents">
+        <p class="date-modified">2026-12-16</p>
+      </div>
+    </div>
+      
+    </div>
+    
+  
+  </header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">目次</h2>
+   
+  <ul>
+  <li><a href="#データセットについて何を知っておくべきか" id="toc-データセットについて何を知っておくべきか" class="nav-link active" data-scroll-target="#データセットについて何を知っておくべきか">データセットについて何を知っておくべきか</a></li>
+  <li><a href="#bq-コマンドでの確認手順" id="toc-bq-コマンドでの確認手順" class="nav-link" data-scroll-target="#bq-コマンドでの確認手順">bq コマンドでの確認手順</a></li>
+  <li><a href="#appendix-bq-command-のインストール" id="toc-appendix-bq-command-のインストール" class="nav-link" data-scroll-target="#appendix-bq-command-のインストール">Appendix: bq command のインストール</a></li>
+  <li><a href="#appendix-jq-コマンドの挙動" id="toc-appendix-jq-コマンドの挙動" class="nav-link" data-scroll-target="#appendix-jq-コマンドの挙動">Appendix: jq コマンドの挙動</a>
+  <ul class="collapse">
+  <li><a href="#パイプ-と反復-..-.datasetreference.datasetid" id="toc-パイプ-と反復-..-.datasetreference.datasetid" class="nav-link" data-scroll-target="#パイプ-と反復-..-.datasetreference.datasetid">パイプ <code>|</code> と反復 <code>.[]</code>：<code>(. // [])[] | .datasetReference.datasetId</code></a></li>
+  <li><a href="#if-が配列の中に書ける理由.defaulttableexpirationms-if-.-then-else-none-end" id="toc-if-が配列の中に書ける理由.defaulttableexpirationms-if-.-then-else-none-end" class="nav-link" data-scroll-target="#if-が配列の中に書ける理由.defaulttableexpirationms-if-.-then-else-none-end"><code>if</code> が配列の中に書ける理由：<code>(.defaultTableExpirationMs | if . then … else "none" end)</code></a></li>
+  <li><a href="#tsv-とその他のフォーマット文字列" id="toc-tsv-とその他のフォーマット文字列" class="nav-link" data-scroll-target="#tsv-とその他のフォーマット文字列"><code>@tsv</code> とその他のフォーマット文字列</a></li>
+  </ul></li>
+  <li><a href="#用語集" id="toc-用語集" class="nav-link" data-scroll-target="#用語集">📘 用語集</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/RyoNakagami/regmonkey-datascience-blog/issues" class="toc-action"><i class="bi bi-github"></i>問題を報告</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content quarto-banner-title-block" id="quarto-document-content" tabindex="-1">
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>分析を始める前に，データセットの「ロケーション」と「デフォルトのテーブル有効期限」を確認する</li>
+<li>ロケーションが異なるデータセット同士は，通常のクエリでは JOIN できない</li>
+<li>有効期限が設定されたデータセットでは，新しく作ったテーブルが自動削除される</li>
+<li><code>bq ls</code> でデータセットの一覧を取り，<code>bq show</code> で各データセットの <code>location</code> と <code>defaultTableExpirationMs</code> を確認する</li>
+</ul>
+</div>
+</div>
+<section id="データセットについて何を知っておくべきか" class="level2">
+<h2 class="anchored" data-anchor-id="データセットについて何を知っておくべきか">データセットについて何を知っておくべきか</h2>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>Why Important
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>BigQuery で分析を始めるとき，テーブルのスキーマより先に，テーブルを入れるデータセットの設定を確認することが重要</li>
+<li>データセットの設定は配下のテーブルにまとめて効くため，知らずに作業するとクエリが失敗したり，作ったテーブルがいつの間にか消えたりしてしまう</li>
+</ul>
+</div>
+</div>
+<p><span class="mini-section">最低限確認すべきこと</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>項目</th>
+<th>JSON フィールド</th>
+<th>知らないと起きること</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>ロケーション</td>
+<td><code>location</code></td>
+<td>ロケーションの異なるデータセット同士を通常のクエリで結合できない</td>
+</tr>
+<tr class="even">
+<td>デフォルトのテーブル有効期限</td>
+<td><code>defaultTableExpirationMs</code></td>
+<td>作成した中間テーブルや成果物テーブルが期限切れで自動削除される</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">ロケーション（<code>location</code>）</span></p>
+<ul>
+<li>データの保存場所（<code>US</code>，<code>asia-northeast1</code> など）を表す．作成後は変更できない</li>
+<li>クエリは1つのロケーションで実行されるため，<code>US</code> のテーブルと <code>asia-northeast1</code> のテーブルを JOIN するには，どちらかをコピーするかグローバルクエリの仕組みを使う必要がある</li>
+<li>自分で作るデータセットは，参照元のデータセットと同じロケーションにそろえる</li>
+</ul>
+<p><span class="mini-section">デフォルトのテーブル有効期限（<code>defaultTableExpirationMs</code>）</span></p>
+<ul>
+<li>設定されているデータセットでは，新しく作ったテーブルが「作成時刻＋この期間」で自動削除される</li>
+<li>期限はテーブルの作成時に決まる．あとからデータセットの設定を変えても，既存テーブルの期限は変わらない</li>
+<li>単位は API（JSON）ではミリ秒，<code>bq update --default_table_expiration</code> では秒になる</li>
+<li>一時的な作業用データセットに付けておくと消し忘れを防げる．逆に，残したい成果物は期限のないデータセットに置く</li>
+</ul>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ヒント</span>個別のテーブルの期限
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>データセットの既定値とは別に，テーブルごとに有効期限（<code>expirationTime</code>）を持てる</li>
+<li>残したいテーブルが本当に残るかを知るためには，<code>bq show --format=prettyjson project:dataset.table</code> でテーブル側の <code>expirationTime</code> も確認することが必要</li>
+</ul>
+</div>
+</div>
+<p><span class="mini-section">データセット既定値とテーブルの期限はどちらが優先されるか</span></p>
+<p>テーブルが削除されるかどうかを決めるのは，常にテーブル側の <code>expirationTime</code> です． データセットの既定値は，テーブル作成時に <code>expirationTime</code> の初期値を決めるためだけに使われます．</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/table-expiration.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="テーブル作成時に expirationTime が1回だけ決まり，削除はこの値だけで判定される"><img src="figures/table-expiration.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="テーブル作成時に expirationTime が1回だけ決まり，削除はこの値だけで判定される"></a></p>
+</figure>
+</div>
+<figcaption>テーブル作成時に expirationTime が1回だけ決まり，削除はこの値だけで判定される</figcaption>
+</figure>
+</div>
+<ul>
+<li>テーブル作成時に期限を指定した場合，データセットの既定値は無視される</li>
+<li>期限を指定しなかった場合，「作成時刻＋データセット既定値」がテーブルの <code>expirationTime</code> になる</li>
+<li>あとからデータセットの既定値を変更・追加しても，既存テーブルは元の期限のまま（期限なしのテーブルは期限なしのまま）</li>
+<li>テーブルの期限は，作成後も <code>bq update --expiration &lt;秒&gt; project:dataset.table</code> でいつでも変更できる</li>
+<li>期限切れのテーブルはデータごと削除される．データセットのタイムトラベル期間内であれば復元できる</li>
+<li>パーティション分割テーブルでは，データセットに「デフォルトのパーティション有効期限」も設定されている場合，そちらがデフォルトのテーブル有効期限より優先される</li>
+</ul>
+</section>
+<section id="bq-コマンドでの確認手順" class="level2">
+<h2 class="anchored" data-anchor-id="bq-コマンドでの確認手順">bq コマンドでの確認手順</h2>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>使うコマンド
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>情報抽出には <code>bq ls</code> と <code>bq show</code> の2つ</li>
+<li>出力の整形には <code>jq</code> を使う</li>
+</ul>
+</div>
+</div>
+<p><span class="mini-section">Step 1: データセットの一覧を取る（<code>bq ls</code>）</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">bq</span> <span class="at">--quiet</span> ls <span class="at">--format</span><span class="op">=</span>json <span class="at">--max_results</span><span class="op">=</span>1000 <span class="at">--project_id</span><span class="op">=</span><span class="st">"</span><span class="va">${PROJECT}</span><span class="st">"</span> <span class="dt">\</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-r</span> <span class="st">'(. // [])[] | .datasetReference.datasetId'</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/bq-ls-jq-pipeline.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="bq ls が出力した JSON 配列を jq が1件ずつ取り出し，データセット ID を1行ずつ出力する"><img src="figures/bq-ls-jq-pipeline.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="bq ls が出力した JSON 配列を jq が1件ずつ取り出し，データセット ID を1行ずつ出力する"></a></p>
+</figure>
+</div>
+<figcaption>bq ls が出力した JSON 配列を jq が1件ずつ取り出し，データセット ID を1行ずつ出力する</figcaption>
+</figure>
+</div>
+<ul>
+<li><code>--format=json</code> で機械可読な出力にし，<code>jq</code> でデータセット ID だけを取り出す</li>
+<li><code>--max_results</code> の既定値は 50．データセットが多いプロジェクトでは黙って途中で切れるので，明示的に指定する（上限は 1000）</li>
+<li>返ってきた件数が <code>--max_results</code> と同じなら，一覧が切れている可能性を疑う</li>
+<li>データセットが1つもないプロジェクトでは <code>[]</code> ではなく何も出力されない．<code>(. // [])</code> はその対策</li>
+<li><code>bq ls</code> の JSON には <code>location</code> も入っているが，<code>defaultTableExpirationMs</code> は入っていない</li>
+</ul>
+<p><span class="mini-section">Step 2: データセットごとの詳細を取る（<code>bq show</code>）</span></p>
+<p>有効期限を知るには，データセットごとに <code>bq show</code> を実行します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">bq</span> <span class="at">--quiet</span> show <span class="at">--format</span><span class="op">=</span>json <span class="st">"</span><span class="va">${PROJECT}</span><span class="st">:</span><span class="va">${DATASET}</span><span class="st">"</span> <span class="dt">\</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-r</span> <span class="st">'[</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="st">      .datasetReference.datasetId,</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="st">      .location,</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="st">      (.defaultTableExpirationMs</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="st">        | if . then "\(tonumber / 86400000)d" else "none" end)</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="st">    ] | @tsv'</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<ul>
+<li>別プロジェクトのデータセットは <code>project:dataset</code> の形で指定する</li>
+<li>有効期限が未設定のデータセットでは，<code>defaultTableExpirationMs</code> フィールド自体が出力に含まれない．<code>if . then … else "none" end</code> で「期限なし」と表示する</li>
+<li>値はミリ秒の文字列なので，<code>tonumber</code> で数値にしてから 1日＝86,400,000 ミリ秒で割り，日数にする</li>
+</ul>
+<p><span class="mini-section">Step 3: 一覧表にまとめる</span></p>
+<p>Step 1 の ID ごとに Step 2 を実行し，<code>column -t</code> で桁をそろえると次のような表になります（<code>bigquery-public-data</code> の先頭3件の例）．</p>
+<pre><code>dataset                        location  table_expiration
+agent_analytic_sample_dataset  US        none
+america_health_rankings        US        none
+austin_311                     US        none</code></pre>
+<p><code>table_expiration</code> が <code>none</code> 以外のデータセットに成果物を置く場合は，その日数で消えることを前提に作業します．</p>
+</section>
+<section id="appendix-bq-command-のインストール" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-bq-command-のインストール">Appendix: bq command のインストール</h2>
+<p><code>bq</code> コマンドは Google Cloud CLI（gcloud CLI）に同梱されています．そのため，gcloud CLI をインストールして初期化すれば <code>bq</code> も使えるようになります．手順の全体像は次のとおりです．</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/gcloud-install-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="gcloud CLI の導入手順"><img src="figures/gcloud-install-flow.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="gcloud CLI の導入手順"></a></p>
+</figure>
+</div>
+<figcaption>gcloud CLI の導入手順</figcaption>
+</figure>
+</div>
+<p><span class="mini-section">Step 1: 前提確認</span></p>
+<ul>
+<li>gcloud CLI は Python 3.11〜3.15 で動く．Linux 向けの tar.gz パッケージには Python が同梱されている</li>
+<li>Debian/Ubuntu では <code>ca-certificates</code>・<code>gnupg</code>・<code>curl</code> を入れておく</li>
+</ul>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> apt-get update</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> apt-get install ca-certificates gnupg curl</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p><span class="mini-section">Step 2: パッケージの導入</span></p>
+<p>Debian/Ubuntu では，Google Cloud の公開鍵とリポジトリを登録してから apt でインストールします．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 公開鍵の登録</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> https://packages.cloud.google.com/apt/doc/apt-key.gpg <span class="dt">\</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">|</span> <span class="fu">sudo</span> gpg <span class="at">--dearmor</span> <span class="at">-o</span> /usr/share/keyrings/cloud.google.gpg</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="co"># リポジトリの登録</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">"deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main"</span> <span class="dt">\</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>  <span class="kw">|</span> <span class="fu">sudo</span> tee <span class="at">-a</span> /etc/apt/sources.list.d/google-cloud-sdk.list</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a><span class="co"># インストール</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> apt-get update <span class="kw">&amp;&amp;</span> <span class="fu">sudo</span> apt-get install google-cloud-cli</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<ul>
+<li>apt 版に含まれるのは <code>gcloud</code>・<code>gsutil</code>・<code>bq</code> だけ．<code>kubectl</code> などは <code>google-cloud-cli-*</code> パッケージを別途入れる</li>
+<li>apt を使わない場合は，tar.gz を展開して <code>./google-cloud-sdk/install.sh</code> を実行する（<code>PATH</code> の追加も行われる）</li>
+<li>Red Hat 系は <code>/etc/yum.repos.d/</code> にリポジトリを登録して <code>sudo dnf install google-cloud-cli</code> を使う</li>
+</ul>
+<p><span class="mini-section">Step 3: 初期化と認証</span></p>
+<p><code>gcloud init</code> を実行すると，ブラウザでの認可と既定プロジェクトの選択を対話的に行えます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gcloud</span> init                 <span class="co"># ブラウザが開く</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">gcloud</span> init <span class="at">--console-only</span>  <span class="co"># ブラウザを使わない場合</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p><span class="mini-section">Step 4: 動作確認</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gcloud</span> auth list    <span class="co"># 認証済みアカウント（* が有効）</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="ex">gcloud</span> config list  <span class="co"># account・project などの設定値</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="ex">bq</span> version          <span class="co"># bq が使えるか確認</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="appendix-jq-コマンドの挙動" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-jq-コマンドの挙動">Appendix: jq コマンドの挙動</h2>
+<section id="パイプ-と反復-..-.datasetreference.datasetid" class="level3">
+<h3 class="anchored" data-anchor-id="パイプ-と反復-..-.datasetreference.datasetid">パイプ <code>|</code> と反復 <code>.[]</code>：<code>(. // [])[] | .datasetReference.datasetId</code></h3>
+<p><code>|</code> は，左のフィルタが出した値を1つずつ右のフィルタに渡します． シェルのパイプと見た目は同じですが，流れるのはテキストの行ではなく JSON の値です．</p>
+<p>Step 1 のフィルタは，左から次の3段に分かれています．</p>
+<table class="caption-top table">
+<caption>Step 1 のフィルタの分解</caption>
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>部分</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>(. // [])</code></td>
+<td>代替演算子 <code>//</code>．左辺が <code>null</code> か <code>false</code> なら右辺の <code>[]</code> を返し，それ以外なら左辺（入力そのもの）を返す</td>
+</tr>
+<tr class="even">
+<td><code>[]</code></td>
+<td>反復．配列の要素を1個ずつ別々の値として出力する（<code>(. // [])[]</code> は <code>(. // []) | .[]</code> と同じ）</td>
+</tr>
+<tr class="odd">
+<td><code>| .datasetReference.datasetId</code></td>
+<td>反復で出てきた要素1個ごとに，データセット ID を取り出す</td>
+</tr>
+</tbody>
+</table>
+<p><code>.[]</code> が要素を1個ずつ出力するので，その後ろの <code>| .datasetReference.datasetId</code> は要素の数だけ実行されます． jq ではこのような値の流れを「ストリーム」と呼びます． 最後に <code>-r</code>（<code>--raw-output</code>）を付けると，文字列が引用符なしで1行ずつ出力されます．</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/jq-pipe-stream.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="配列は .[] で要素ごとのストリームに分かれ，パイプの右側が要素ごとに実行される"><img src="figures/jq-pipe-stream.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="配列は .[] で要素ごとのストリームに分かれ，パイプの右側が要素ごとに実行される"></a></p>
+</figure>
+</div>
+<figcaption>配列は .[] で要素ごとのストリームに分かれ，パイプの右側が要素ごとに実行される</figcaption>
+</figure>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> jq <span class="at">-r</span> <span class="st">'(. // [])[] | .datasetReference.datasetId'</span> ls.json</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="ex">agent_analytic_sample_dataset</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="ex">america_health_rankings</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">austin_311</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> jq <span class="st">'(. // [])[] | .datasetReference.datasetId'</span> ls.json   <span class="co"># -r なし</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="st">"agent_analytic_sample_dataset"</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="st">"america_health_rankings"</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="st">"austin_311"</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>(. // [])</code> が効くのは，入力が <code>null</code> だった場合です． <code>null</code> に <code>.[]</code> を適用するとエラーになりますが，<code>[]</code> に置き換えておけば要素0個として何も出力せずに終わります． 一方，標準入力が空（0バイト）の場合は，jq はフィルタを1回も実行しないため，<code>(. // [])</code> の有無にかかわらず何も出力されません．</p>
+<table class="caption-top table">
+<caption>入力ごとの挙動の違い</caption>
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>入力</th>
+<th><code>.[] | …</code></th>
+<th><code>(. // [])[] | …</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>要素3個の配列</td>
+<td>3行出力</td>
+<td>3行出力</td>
+</tr>
+<tr class="even">
+<td><code>[]</code></td>
+<td>出力なし</td>
+<td>出力なし</td>
+</tr>
+<tr class="odd">
+<td><code>null</code></td>
+<td>エラー（<code>Cannot iterate over null</code>，終了コード 5）</td>
+<td>出力なし（終了コード 0）</td>
+</tr>
+<tr class="even">
+<td>空の入力（0バイト）</td>
+<td>出力なし（終了コード 0）</td>
+<td>出力なし（終了コード 0）</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="if-が配列の中に書ける理由.defaulttableexpirationms-if-.-then-else-none-end" class="level3">
+<h3 class="anchored" data-anchor-id="if-が配列の中に書ける理由.defaulttableexpirationms-if-.-then-else-none-end"><code>if</code> が配列の中に書ける理由：<code>(.defaultTableExpirationMs | if . then … else "none" end)</code></h3>
+<p>jq の <code>if A then B else C end</code> は文ではなく，値を返す「式」（フィルタ）です． そのため <code>1 + 2</code> と同じように，配列の要素や <code>|</code> の右側など，値を書ける場所ならどこにでも置けます．</p>
+<p>Step 2 の <code>if</code> は，次の順で評価されます．</p>
+<ol type="1">
+<li><code>.defaultTableExpirationMs</code> でフィールドの値を取り出す．フィールドがないオブジェクトでもエラーにはならず，<code>null</code> になる</li>
+<li><code>|</code> で，その値を <code>if</code> に渡す．<code>if</code> の中の <code>.</code> は，渡された値（ミリ秒の文字列か <code>null</code>）を指す</li>
+<li>値があれば <code>then</code> 側で日数の文字列を作り，<code>null</code> なら <code>else</code> 側の <code>"none"</code> を返す</li>
+</ol>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/jq-if-branch.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="フィールドがあれば then 側で日数に変換し，フィールドがなく null なら else 側の “none” を返す"><img src="figures/jq-if-branch.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="フィールドがあれば then 側で日数に変換し，フィールドがなく null なら else 側の “none” を返す"></a></p>
+</figure>
+</div>
+<figcaption>フィールドがあれば then 側で日数に変換し，フィールドがなく null なら else 側の “none” を返す</figcaption>
+</figure>
+</div>
+<p><code>if .</code> が条件として使えるのは，jq では <code>null</code> と <code>false</code> だけが偽で，それ以外の値はすべて真として扱われるためです． JavaScript や Python と違い，<code>0</code> や空文字列 <code>""</code> も真になります．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> jq <span class="at">-nc</span> <span class="st">'[null, false, 0, "", [], {}] | map(if . then "true" else "false" end)'</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">[</span><span class="st">"false"</span><span class="ex">,</span><span class="st">"false"</span><span class="ex">,</span><span class="st">"true"</span><span class="ex">,</span><span class="st">"true"</span><span class="ex">,</span><span class="st">"true"</span><span class="ex">,</span><span class="st">"true"</span><span class="ex">]</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>then</code> 側の <code>"\(tonumber / 86400000)d"</code> は文字列補間です． <code>\( … )</code> の中の式を評価し，その結果を文字列に埋め込みます． <code>defaultTableExpirationMs</code> は <code>"604800000"</code> のような文字列で返ってくるため，<code>tonumber</code> で数値に変換してから割ります． 割り切れない場合は丸められず，たとえば 1時間（<code>3600000</code>）なら <code>0.041666666666666664d</code> と表示されます．</p>
+<p><span class="mini-section">丸括弧が必要な理由</span></p>
+<p>jq では <code>|</code> の結合がもっとも弱く，<code>,</code> よりも弱くなっています． 括弧を付けないと，<code>|</code> より左の <code>,</code> で区切られた値がすべて <code>if</code> に渡されてしまいます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> echo <span class="st">'{"a":"x","b":"y","c":null}'</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-c</span> <span class="st">'[.a, .b, .c | if . then "set" else "none" end]'</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="ex">[</span><span class="st">"set"</span><span class="ex">,</span><span class="st">"set"</span><span class="ex">,</span><span class="st">"none"</span><span class="ex">]</span>    <span class="co"># .a と .b まで if に渡っている</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> echo <span class="st">'{"a":"x","b":"y","c":null}'</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-c</span> <span class="st">'[.a, .b, (.c | if . then "set" else "none" end)]'</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="ex">[</span><span class="st">"x"</span><span class="ex">,</span><span class="st">"y"</span><span class="ex">,</span><span class="st">"none"</span><span class="ex">]</span>        <span class="co"># 意図どおり</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="tsv-とその他のフォーマット文字列" class="level3">
+<h3 class="anchored" data-anchor-id="tsv-とその他のフォーマット文字列"><code>@tsv</code> とその他のフォーマット文字列</h3>
+<p><code>@tsv</code> は，配列を1行の TSV（Tab-Separated Values，タブ区切りテキスト）に変換するフォーマット文字列です． Step 2 では <code>[ID, ロケーション, 期限]</code> の配列を作り，最後に <code>| @tsv</code> で1行のタブ区切り文字列にしています．</p>
+<ul>
+<li>入力は配列でなければならない．オブジェクトを渡すと <code>cannot be tsv-formatted, only array</code> というエラーになる</li>
+<li><code>null</code> は空欄，数値と真偽値はそのまま文字列として出力される</li>
+<li>値の中のタブや改行は <code>\t</code>，<code>\n</code> にエスケープされ，列がずれない</li>
+<li><code>-r</code> を付けないと，結果が JSON 文字列として <code>"austin_311\tUS\tnone"</code> のように引用符付きで表示される．タブとして出力するには <code>-r</code> が必要</li>
+</ul>
+<p>TSV にしておくと，<code>column -t</code>（桁ぞろえ），<code>cut -f 2</code>（列の抽出），<code>while IFS=$'\t' read -r id loc exp</code>（シェルの変数への読み込み）など，行指向のコマンドにそのまま渡せます．</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/jq-format-strings.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="同じ配列でも，フォーマット文字列によって区切り文字と引用符の付け方が変わる"><img src="figures/jq-format-strings.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="同じ配列でも，フォーマット文字列によって区切り文字と引用符の付け方が変わる"></a></p>
+</figure>
+</div>
+<figcaption>同じ配列でも，フォーマット文字列によって区切り文字と引用符の付け方が変わる</figcaption>
+</figure>
+</div>
+<p>jq 1.7 で使えるフォーマット文字列は次のとおりです． 出力例は，入力 <code>["austin_311","US","none"]</code> に <code>jq -r</code> で適用した結果です．</p>
+<table class="caption-top table">
+<caption>jq のフォーマット文字列 :</caption>
+<colgroup>
+<col style="width: 25%">
+<col style="width: 35%">
+<col style="width: 40%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>フォーマット</th>
+<th>変換内容</th>
+<th>出力例</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>@text</code></td>
+<td><code>tostring</code> と同じ．文字列以外は JSON 文字列にする</td>
+<td><code>["austin_311","US","none"]</code></td>
+</tr>
+<tr class="even">
+<td><code>@json</code></td>
+<td>JSON として出力する</td>
+<td><code>["austin_311","US","none"]</code></td>
+</tr>
+<tr class="odd">
+<td><code>@csv</code></td>
+<td>配列を CSV の1行にする．文字列は <code>"</code> で囲み，中の <code>"</code> は <code>""</code> にする</td>
+<td><code>"austin_311","US","none"</code></td>
+</tr>
+<tr class="even">
+<td><code>@tsv</code></td>
+<td>配列を TSV の1行にする</td>
+<td><code>austin_311⇥US⇥none</code>（⇥ はタブ）</td>
+</tr>
+<tr class="odd">
+<td><code>@sh</code></td>
+<td>シェルに渡せるよう <code>'</code> で囲み，空白区切りで並べる</td>
+<td><code>'austin_311' 'US' 'none'</code></td>
+</tr>
+<tr class="even">
+<td><code>@html</code></td>
+<td><code>&lt;</code> <code>&gt;</code> <code>&amp;</code> <code>'</code> <code>"</code> を HTML エンティティに変換する</td>
+<td><code>[&amp;quot;austin_311&amp;quot;,…]</code></td>
+</tr>
+<tr class="odd">
+<td><code>@uri</code></td>
+<td>URL エンコード（パーセントエンコード）する</td>
+<td><code>%5B%22austin_311%22%2C…</code></td>
+</tr>
+<tr class="even">
+<td><code>@base64</code></td>
+<td>Base64 にエンコードする</td>
+<td><code>WyJhdXN0aW5fMzExIiwi…</code></td>
+</tr>
+<tr class="odd">
+<td><code>@base64d</code></td>
+<td>Base64 をデコードする（<code>@base64</code> の逆）</td>
+<td><code>"YXVzdGluXzMxMQ=="</code> → <code>austin_311</code></td>
+</tr>
+</tbody>
+</table>
+<p>フォーマット文字列は，文字列補間と組み合わせることもできます． この場合，<code>\( … )</code> で埋め込む値だけがそのフォーマットで変換されます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">$</span> echo <span class="st">'["a b","c&amp;d"]'</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-r</span> <span class="st">'@uri "q=\(.[0])"'</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="va">q</span><span class="op">=</span>a%20b</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+</section>
+<section id="用語集" class="level2">
+<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
+<div class="glossary-container">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="fu">glossary</span><span class="kw">:</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> データセット (Dataset)</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>      BigQuery のプロジェクト内でテーブルやビューをまとめる最上位のコンテナで，ロケーション・既定の有効期限・アクセス権をここで設定する．</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> ロケーション (Location)</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>      データセットのデータを保存する場所で，単一リージョン（`asia-northeast1` など）かマルチリージョン（`US`，`EU`）を作成時に選び，あとから変更できない．</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://docs.cloud.google.com/sdk/docs/install-sdk">Install the Google Cloud CLI</a></li>
+<li><a href="https://docs.cloud.google.com/bigquery/docs/updating-datasets#table-expiration">BigQuery: Update dataset properties（Update default table expiration times）</a>
+<ul>
+<li>データセット既定値は新規テーブルにだけ適用され，作成時に期限を指定したテーブルでは無視されること．既定値を変更しても既存テーブルは元の期限のままであること</li>
+</ul></li>
+<li><a href="https://docs.cloud.google.com/bigquery/docs/managing-tables#updating_a_tables_expiration_time">BigQuery: Manage tables（Update a table’s expiration time）</a>
+<ul>
+<li>テーブル単位の期限の変更方法．期限切れのテーブルはデータごと削除され，タイムトラベル期間内なら復元できること</li>
+</ul></li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+    document.querySelectorAll('.custom_problem .theorem-title').forEach((title) => {
+        let modName = title.innerHTML;
+        modName = modName.replace("Exercise", "Problem");
+        modName = modName.replace("Proposition", "Property");
+        modName = modName.replace("Example", "<strong>&#9654;</strong>&nbsp; Example");
+        title.innerHTML = modName;
+    });
+
+    // Rule: 未使用の Corollary (#cor-, lang: ja では「系」) を Rule として表示する
+    document.querySelectorAll('.custom_rule .theorem-title').forEach((title) => {
+        title.innerHTML = title.innerHTML
+            .replace(/^<strong>(系|Corollary)/, "<strong>Rule")
+            .replace(/\s*\((.*)\)<\/strong>$/, ": $1</strong>");
+        // タイトルの後で改行し，本文を次の行から始める
+        title.style.display = "block";
+        title.style.paddingBottom = "0.5em";
+        title.style.fontSize = "1.1em";
+        // 本文がリスト等で始まると Quarto がタイトル後に &nbsp; を残し空行になるため除去する
+        while (title.nextSibling && title.nextSibling.nodeType === Node.TEXT_NODE
+               && title.nextSibling.textContent.trim() === "") {
+            title.nextSibling.remove();
+        }
+        if (!title.nextSibling) {
+            title.parentElement.style.marginBottom = "0";
+        }
+    });
+ </script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const toggle = window.document.createElement('button');
+      toggle.type = "button";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", "false");
+      toggle.classList.add('top-right');
+      toggle.classList.add('quarto-color-scheme-toggle');
+      toggle.setAttribute("aria-label", "ダークモードの切り替え");
+      toggle.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      toggle.appendChild(i);
+      // Put the toggle in a landmark of its own, so that landmark navigation
+      // can reach it.
+      //
+      // The container is always a fresh direct child of body, and the toggle is
+      // never moved into page furniture that the theme or the author controls.
+      // The toggle is positioned against the page, so any ancestor that
+      // establishes a containing block captures it: a positioned element or a
+      // grid for position: absolute, and transform, filter, will-change or
+      // contain for position: fixed. A direct child of body has none of these
+      // to inherit, and the shift when one appears is silent and visual.
+      //
+      // ARIA says a document should have at most one banner, and axe reports a
+      // duplicate whether or not the banners carry distinct labels. So use a
+      // header when the page has no banner yet, and a named region otherwise.
+      //
+      // A header is a banner wherever it sits, unless it is inside sectioning
+      // content, so this cannot just look at the children of body: a custom
+      // page layout wraps the title block header in a plain div. An explicit
+      // role="banner" always counts.
+      const sectioning = 'article, aside, main, nav, section, [role="article"], [role="complementary"], [role="main"], [role="navigation"], [role="region"]';
+      const hasBanner = Array.from(
+        window.document.querySelectorAll('header:not([role]), [role="banner"]')
+      ).some(function(el) {
+        return el.hasAttribute("role") || el.closest(sectioning) === null;
+      });
+      const container = window.document.createElement(hasBanner ? "div" : "header");
+      if (hasBanner) {
+        container.setAttribute("role", "region");
+        container.setAttribute("aria-label", "ダークモードの切り替え");
+      }
+      container.classList.add('quarto-color-scheme-toggle-container');
+      container.appendChild(toggle);
+      window.document.body.appendChild(container);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "コピーしました");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "コピーしました");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/ryonakagami\.github\.io\/regmonkey-datascience-blog");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"スクロール可能なコード","output":"スクロール可能な出力"};
+  </script>
+<script src="https://utteranc.es/client.js" repo="RyoNakagami/regmonkey-datascience-blog" issue-term="title" theme="github-light" crossorigin="anonymous" async="">
+</script>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+      &nbsp;
+    </div>   
+    <div class="nav-footer-center">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item">
+ © Copyright RyoNak
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../LICENSE">
+<p>License</p>
+</a>
+  </li>  
+</ul>
+    <div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/RyoNakagami/regmonkey-datascience-blog/issues" class="toc-action"><i class="bi bi-github"></i>問題を報告</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      &nbsp;
+    </div>
+  </div>
+</footer>
+    <script type="text/javascript">
+    (function(d) {
+      d.querySelectorAll(".pseudocode-container").forEach(function(el) {
+        let pseudocodeOptions = {
+          indentSize: el.dataset.indentSize || "1.2em",
+          commentDelimiter: el.dataset.commentDelimiter || "//",
+          lineNumber: el.dataset.lineNumber === "true" ? true : false,
+          lineNumberPunc: el.dataset.lineNumberPunc || ":",
+          noEnd: el.dataset.noEnd === "true" ? true : false,
+          titlePrefix: el.dataset.captionPrefix || "Algorithm"
+        };
+        pseudocode.renderElement(el.querySelector(".pseudocode"), pseudocodeOptions);
+      });
+    })(document);
+    (function(d) {
+      d.querySelectorAll(".pseudocode-container").forEach(function(el) {
+        let captionSpan = el.querySelector(".ps-root > .ps-algorithm > .ps-line > .ps-keyword")
+        if (captionSpan !== null) {
+          let captionPrefix = el.dataset.captionPrefix + " ";
+          let captionNumber = "";
+          if (el.dataset.pseudocodeNumber) {
+            captionNumber = el.dataset.pseudocodeNumber + " ";
+            if (el.dataset.chapterLevel) {
+              captionNumber = el.dataset.chapterLevel + "." + captionNumber;
+            }
+          }
+          captionSpan.innerHTML = captionPrefix + captionNumber;
+        }
+      });
+    })(document);
+    </script>
+  
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
+
+
+
+
+</body></html>
