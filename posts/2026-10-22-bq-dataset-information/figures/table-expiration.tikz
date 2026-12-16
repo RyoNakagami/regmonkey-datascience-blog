@@ -1,0 +1,63 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  \tikzset{
+    q/.style={diamond, draw=navy, fill=white, align=center, font=\footnotesize, inner sep=1pt},
+    yn/.style={font=\footnotesize\bfseries, text=azureblue, inner sep=2pt},
+  }
+  \node[block, minimum width=2.6cm] (create) at (0,0) {テーブル作成};
+  \node[q] (d1) at (4.2,0) {作成時に\\期限を指定?};
+  \node[q] (d2) at (4.2,-3.0) {データセットに\\既定値がある?};
+
+  \node[block, minimum width=4.2cm] (r1) at (9.4,0) {指定した値\\{\footnotesize\color{darkgray} データセット既定値は無視}};
+  \node[block, minimum width=4.2cm] (r2) at (9.4,-3.0) {作成時刻 + 既定値};
+  \node[block, minimum width=4.2cm, fill=white] (r3) at (9.4,-5.4) {期限なし};
+
+  \node[accent, minimum width=3.4cm, minimum height=1.5cm] (tbl) at (15.0,-3.0) {テーブルの\\\texttt{expirationTime}};
+  \node[ng, minimum width=3.4cm, below=1.4cm of tbl] (del) {期限到来で\\テーブルごと削除};
+  \draw[wire] (tbl) -- node[step, right] {この値だけで削除を判定} (del);
+
+  \draw[wire] (create) -- (d1);
+  \draw[wire] (d1) -- node[yn, above] {Yes} (r1);
+  \draw[wire] (d1) -- node[yn, right] {No} (d2);
+  \draw[wire] (d2) -- node[yn, above] {Yes} (r2);
+  \draw[wire] (d2) |- node[yn, pos=0.25, right] {No} (r3);
+
+  \draw[wire] (r1.east) -| ([xshift=-1.0cm]tbl.west) -- (tbl.west);
+  \draw[wire] (r2.east) -- (tbl.west);
+  \draw[draw=navy] (r3.east) -| ([xshift=-1.0cm]tbl.west);
+
+  \begin{scope}[on background layer]
+    \node[zone, fit=(d1)(d2)(r1)(r3)] (zc) {};
+  \end{scope}
+  \node[zlabel] at (zc.north) {テーブル作成時に1回だけ決まる};
+
+  % --- after creation
+  \node[ext, minimum width=3.4cm, above=1.4cm of tbl] (upd) {\texttt{bq update --expiration}\\{\footnotesize\color{darkgray} あとからいつでも変更できる}};
+  \draw[wire] (upd) -- (tbl);
+  \node[note, text=crimsonred, anchor=north] at ([yshift=-2mm]zc.south) {あとでデータセット既定値を変えても，既存テーブルの期限は変わらない};
+\end{tikzpicture}

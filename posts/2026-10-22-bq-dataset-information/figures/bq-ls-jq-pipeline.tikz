@@ -1,0 +1,61 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt, minimum height=0.9cm},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    head/.style={font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+  \tikzset{
+    cmd/.style={block, font=\footnotesize\ttfamily, align=left, minimum height=2.6cm},
+    card/.style={block, fill=white, font=\footnotesize\ttfamily, align=left, minimum height=2.6cm},
+  }
+  \node[cmd] (bq) at (0,0) {bq -{}-quiet ls\\
+    \ \ -{}-format=json\\
+    \ \ -{}-max\_results=1000\\
+    \ \ -{}-project\_id=PROJECT};
+  \node[card, right=1.5cm of bq] (js) {[\\
+    \ \ \{"datasetReference":\\
+    \ \ \ \ \ \{"datasetId":"austin\_311",…\},\\
+    \ \ \ "location":"US", …\},\\
+    \ \ …\ ]};
+  \node[cmd, fill=paleskyblue, right=1.5cm of js] (jq) {jq -r\\
+    \ \ '(. // [])[]\\
+    \ \ \ | .datasetReference\\
+    \ \ \ \ \ .datasetId'};
+  \node[card, right=1.5cm of jq] (out) {agent\_analytic\_sample\_dataset\\
+    america\_health\_rankings\\
+    austin\_311\\
+    …};
+
+  \draw[wire] (bq) -- node[sig, above] {stdout} (js);
+  \draw[wire] (js) -- node[sig, above] {パイプ} (jq);
+  \draw[wire] (jq) -- node[sig, above] {stdout} (out);
+
+  \foreach \n/\s/\t in {bq/① 一覧を取得/JSON で出力．最大 1000 件\\（既定は 50 件）,
+                        js/② JSON 配列/データセット 1 件が\\要素 1 個,
+                        jq/③ 整形/要素を 1 個ずつ取り出し\\ID だけを残す,
+                        out/④ 出力/1 行に\\データセット ID 1 個} {
+    \node[step, above=2mm of \n] {\s};
+    \node[note, below=2mm of \n] {\t};
+  }
+\end{tikzpicture}

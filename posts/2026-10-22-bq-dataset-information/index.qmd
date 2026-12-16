@@ -1,0 +1,337 @@
+---
+title: "BigQuery dataset情報の事前確認"
+author: "Ryo Nakagami"
+date: "2026-10-22"
+date-modified: "2026-12-16"
+categories: [BigQuery]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- 分析を始める前に，データセットの「ロケーション」と「デフォルトのテーブル有効期限」を確認する
+- ロケーションが異なるデータセット同士は，通常のクエリでは JOIN できない
+- 有効期限が設定されたデータセットでは，新しく作ったテーブルが自動削除される
+- `bq ls` でデータセットの一覧を取り，`bq show` で各データセットの `location` と `defaultTableExpirationMs` を確認する
+
+:::
+
+## データセットについて何を知っておくべきか
+
+::: {.callout-note}
+## Why Important
+
+- BigQuery で分析を始めるとき，テーブルのスキーマより先に，テーブルを入れるデータセットの設定を確認することが重要
+- データセットの設定は配下のテーブルにまとめて効くため，知らずに作業するとクエリが失敗したり，作ったテーブルがいつの間にか消えたりしてしまう
+
+:::
+
+[最低限確認すべきこと]{.mini-section}
+
+| 項目 | JSON フィールド | 知らないと起きること |
+|---|---|---|
+| ロケーション | `location` | ロケーションの異なるデータセット同士を通常のクエリで結合できない |
+| デフォルトのテーブル有効期限 | `defaultTableExpirationMs` | 作成した中間テーブルや成果物テーブルが期限切れで自動削除される |
+
+[ロケーション（`location`）]{.mini-section}
+
+- データの保存場所（`US`，`asia-northeast1` など）を表す．作成後は変更できない
+- クエリは1つのロケーションで実行されるため，`US` のテーブルと `asia-northeast1` のテーブルを JOIN するには，どちらかをコピーするかグローバルクエリの仕組みを使う必要がある
+- 自分で作るデータセットは，参照元のデータセットと同じロケーションにそろえる
+
+[デフォルトのテーブル有効期限（`defaultTableExpirationMs`）]{.mini-section}
+
+- 設定されているデータセットでは，新しく作ったテーブルが「作成時刻＋この期間」で自動削除される
+- 期限はテーブルの作成時に決まる．あとからデータセットの設定を変えても，既存テーブルの期限は変わらない
+- 単位は API（JSON）ではミリ秒，`bq update --default_table_expiration` では秒になる
+- 一時的な作業用データセットに付けておくと消し忘れを防げる．逆に，残したい成果物は期限のないデータセットに置く
+
+::: {.callout-tip}
+## 個別のテーブルの期限
+
+- データセットの既定値とは別に，テーブルごとに有効期限（`expirationTime`）を持てる
+- 残したいテーブルが本当に残るかを知るためには，`bq show --format=prettyjson project:dataset.table` でテーブル側の `expirationTime` も確認することが必要
+:::
+
+[データセット既定値とテーブルの期限はどちらが優先されるか]{.mini-section}
+
+テーブルが削除されるかどうかを決めるのは，常にテーブル側の `expirationTime` です．
+データセットの既定値は，テーブル作成時に `expirationTime` の初期値を決めるためだけに使われます．
+
+![テーブル作成時に expirationTime が1回だけ決まり，削除はこの値だけで判定される](figures/table-expiration.svg){width="100%" fig-align="center"}
+
+- テーブル作成時に期限を指定した場合，データセットの既定値は無視される
+- 期限を指定しなかった場合，「作成時刻＋データセット既定値」がテーブルの `expirationTime` になる
+- あとからデータセットの既定値を変更・追加しても，既存テーブルは元の期限のまま（期限なしのテーブルは期限なしのまま）
+- テーブルの期限は，作成後も `bq update --expiration <秒> project:dataset.table` でいつでも変更できる
+- 期限切れのテーブルはデータごと削除される．データセットのタイムトラベル期間内であれば復元できる
+- パーティション分割テーブルでは，データセットに「デフォルトのパーティション有効期限」も設定されている場合，そちらがデフォルトのテーブル有効期限より優先される
+
+## bq コマンドでの確認手順
+
+::: {.callout-note}
+### 使うコマンド
+
+- 情報抽出には `bq ls` と `bq show` の2つ
+- 出力の整形には `jq` を使う
+
+:::
+
+
+[Step 1: データセットの一覧を取る（`bq ls`）]{.mini-section}
+
+```bash
+bq --quiet ls --format=json --max_results=1000 --project_id="${PROJECT}" \
+  | jq -r '(. // [])[] | .datasetReference.datasetId'
+```
+
+![bq ls が出力した JSON 配列を jq が1件ずつ取り出し，データセット ID を1行ずつ出力する](figures/bq-ls-jq-pipeline.svg){width="100%" fig-align="center"}
+
+- `--format=json` で機械可読な出力にし，`jq` でデータセット ID だけを取り出す
+- `--max_results` の既定値は 50．データセットが多いプロジェクトでは黙って途中で切れるので，明示的に指定する（上限は 1000）
+- 返ってきた件数が `--max_results` と同じなら，一覧が切れている可能性を疑う
+- データセットが1つもないプロジェクトでは `[]` ではなく何も出力されない．`(. // [])` はその対策
+- `bq ls` の JSON には `location` も入っているが，`defaultTableExpirationMs` は入っていない
+
+[Step 2: データセットごとの詳細を取る（`bq show`）]{.mini-section}
+
+有効期限を知るには，データセットごとに `bq show` を実行します．
+
+```bash
+bq --quiet show --format=json "${PROJECT}:${DATASET}" \
+  | jq -r '[
+      .datasetReference.datasetId,
+      .location,
+      (.defaultTableExpirationMs
+        | if . then "\(tonumber / 86400000)d" else "none" end)
+    ] | @tsv'
+```
+
+- 別プロジェクトのデータセットは `project:dataset` の形で指定する
+- 有効期限が未設定のデータセットでは，`defaultTableExpirationMs` フィールド自体が出力に含まれない．`if . then … else "none" end` で「期限なし」と表示する
+- 値はミリ秒の文字列なので，`tonumber` で数値にしてから 1日＝86,400,000 ミリ秒で割り，日数にする
+
+[Step 3: 一覧表にまとめる]{.mini-section}
+
+Step 1 の ID ごとに Step 2 を実行し，`column -t` で桁をそろえると次のような表になります（`bigquery-public-data` の先頭3件の例）．
+
+```
+dataset                        location  table_expiration
+agent_analytic_sample_dataset  US        none
+america_health_rankings        US        none
+austin_311                     US        none
+```
+
+`table_expiration` が `none` 以外のデータセットに成果物を置く場合は，その日数で消えることを前提に作業します．
+
+## Appendix: bq command のインストール
+
+`bq` コマンドは Google Cloud CLI（gcloud CLI）に同梱されています．そのため，gcloud CLI をインストールして初期化すれば `bq` も使えるようになります．手順の全体像は次のとおりです．
+
+![gcloud CLI の導入手順](figures/gcloud-install-flow.svg){width="100%" fig-align="center"}
+
+[Step 1: 前提確認]{.mini-section}
+
+- gcloud CLI は Python 3.11〜3.15 で動く．Linux 向けの tar.gz パッケージには Python が同梱されている
+- Debian/Ubuntu では `ca-certificates`・`gnupg`・`curl` を入れておく
+
+```bash
+sudo apt-get update
+sudo apt-get install ca-certificates gnupg curl
+```
+
+[Step 2: パッケージの導入]{.mini-section}
+
+Debian/Ubuntu では，Google Cloud の公開鍵とリポジトリを登録してから apt でインストールします．
+
+```bash
+# 公開鍵の登録
+curl https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+  | sudo gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
+
+# リポジトリの登録
+echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+  | sudo tee -a /etc/apt/sources.list.d/google-cloud-sdk.list
+
+# インストール
+sudo apt-get update && sudo apt-get install google-cloud-cli
+```
+
+- apt 版に含まれるのは `gcloud`・`gsutil`・`bq` だけ．`kubectl` などは `google-cloud-cli-*` パッケージを別途入れる
+- apt を使わない場合は，tar.gz を展開して `./google-cloud-sdk/install.sh` を実行する（`PATH` の追加も行われる）
+- Red Hat 系は `/etc/yum.repos.d/` にリポジトリを登録して `sudo dnf install google-cloud-cli` を使う
+
+[Step 3: 初期化と認証]{.mini-section}
+
+`gcloud init` を実行すると，ブラウザでの認可と既定プロジェクトの選択を対話的に行えます．
+
+```bash
+gcloud init                 # ブラウザが開く
+gcloud init --console-only  # ブラウザを使わない場合
+```
+
+[Step 4: 動作確認]{.mini-section}
+
+```bash
+gcloud auth list    # 認証済みアカウント（* が有効）
+gcloud config list  # account・project などの設定値
+bq version          # bq が使えるか確認
+```
+
+## Appendix: jq コマンドの挙動
+
+### パイプ `|` と反復 `.[]`：`(. // [])[] | .datasetReference.datasetId`
+
+`|` は，左のフィルタが出した値を1つずつ右のフィルタに渡します．
+シェルのパイプと見た目は同じですが，流れるのはテキストの行ではなく JSON の値です．
+
+Step 1 のフィルタは，左から次の3段に分かれています．
+
+| 部分 | 意味 |
+|---|---|
+| `(. // [])` | 代替演算子 `//`．左辺が `null` か `false` なら右辺の `[]` を返し，それ以外なら左辺（入力そのもの）を返す |
+| `[]` | 反復．配列の要素を1個ずつ別々の値として出力する（`(. // [])[]` は `(. // []) | .[]` と同じ） |
+| `| .datasetReference.datasetId` | 反復で出てきた要素1個ごとに，データセット ID を取り出す |
+
+: Step 1 のフィルタの分解
+
+`.[]` が要素を1個ずつ出力するので，その後ろの `| .datasetReference.datasetId` は要素の数だけ実行されます．
+jq ではこのような値の流れを「ストリーム」と呼びます．
+最後に `-r`（`--raw-output`）を付けると，文字列が引用符なしで1行ずつ出力されます．
+
+![配列は .[] で要素ごとのストリームに分かれ，パイプの右側が要素ごとに実行される](figures/jq-pipe-stream.svg){width="100%" fig-align="center"}
+
+```bash
+$ jq -r '(. // [])[] | .datasetReference.datasetId' ls.json
+agent_analytic_sample_dataset
+america_health_rankings
+austin_311
+
+$ jq '(. // [])[] | .datasetReference.datasetId' ls.json   # -r なし
+"agent_analytic_sample_dataset"
+"america_health_rankings"
+"austin_311"
+```
+
+`(. // [])` が効くのは，入力が `null` だった場合です．
+`null` に `.[]` を適用するとエラーになりますが，`[]` に置き換えておけば要素0個として何も出力せずに終わります．
+一方，標準入力が空（0バイト）の場合は，jq はフィルタを1回も実行しないため，`(. // [])` の有無にかかわらず何も出力されません．
+
+| 入力 | `.[] | …` | `(. // [])[] | …` |
+|---|---|---|
+| 要素3個の配列 | 3行出力 | 3行出力 |
+| `[]` | 出力なし | 出力なし |
+| `null` | エラー（`Cannot iterate over null`，終了コード 5） | 出力なし（終了コード 0） |
+| 空の入力（0バイト） | 出力なし（終了コード 0） | 出力なし（終了コード 0） |
+
+: 入力ごとの挙動の違い
+
+### `if` が配列の中に書ける理由：`(.defaultTableExpirationMs | if . then … else "none" end)`
+
+jq の `if A then B else C end` は文ではなく，値を返す「式」（フィルタ）です．
+そのため `1 + 2` と同じように，配列の要素や `|` の右側など，値を書ける場所ならどこにでも置けます．
+
+Step 2 の `if` は，次の順で評価されます．
+
+1. `.defaultTableExpirationMs` でフィールドの値を取り出す．フィールドがないオブジェクトでもエラーにはならず，`null` になる
+2. `|` で，その値を `if` に渡す．`if` の中の `.` は，渡された値（ミリ秒の文字列か `null`）を指す
+3. 値があれば `then` 側で日数の文字列を作り，`null` なら `else` 側の `"none"` を返す
+
+![フィールドがあれば then 側で日数に変換し，フィールドがなく null なら else 側の "none" を返す](figures/jq-if-branch.svg){width="100%" fig-align="center"}
+
+`if .` が条件として使えるのは，jq では `null` と `false` だけが偽で，それ以外の値はすべて真として扱われるためです．
+JavaScript や Python と違い，`0` や空文字列 `""` も真になります．
+
+```bash
+$ jq -nc '[null, false, 0, "", [], {}] | map(if . then "true" else "false" end)'
+["false","false","true","true","true","true"]
+```
+
+`then` 側の `"\(tonumber / 86400000)d"` は文字列補間です．
+`\( … )` の中の式を評価し，その結果を文字列に埋め込みます．
+`defaultTableExpirationMs` は `"604800000"` のような文字列で返ってくるため，`tonumber` で数値に変換してから割ります．
+割り切れない場合は丸められず，たとえば 1時間（`3600000`）なら `0.041666666666666664d` と表示されます．
+
+[丸括弧が必要な理由]{.mini-section}
+
+jq では `|` の結合がもっとも弱く，`,` よりも弱くなっています．
+括弧を付けないと，`|` より左の `,` で区切られた値がすべて `if` に渡されてしまいます．
+
+```bash
+$ echo '{"a":"x","b":"y","c":null}' | jq -c '[.a, .b, .c | if . then "set" else "none" end]'
+["set","set","none"]    # .a と .b まで if に渡っている
+
+$ echo '{"a":"x","b":"y","c":null}' | jq -c '[.a, .b, (.c | if . then "set" else "none" end)]'
+["x","y","none"]        # 意図どおり
+```
+
+### `@tsv` とその他のフォーマット文字列
+
+`@tsv` は，配列を1行の TSV（Tab-Separated Values，タブ区切りテキスト）に変換するフォーマット文字列です．
+Step 2 では `[ID, ロケーション, 期限]` の配列を作り，最後に `| @tsv` で1行のタブ区切り文字列にしています．
+
+- 入力は配列でなければならない．オブジェクトを渡すと `cannot be tsv-formatted, only array` というエラーになる
+- `null` は空欄，数値と真偽値はそのまま文字列として出力される
+- 値の中のタブや改行は `\t`，`\n` にエスケープされ，列がずれない
+- `-r` を付けないと，結果が JSON 文字列として `"austin_311\tUS\tnone"` のように引用符付きで表示される．タブとして出力するには `-r` が必要
+
+TSV にしておくと，`column -t`（桁ぞろえ），`cut -f 2`（列の抽出），`while IFS=$'\t' read -r id loc exp`（シェルの変数への読み込み）など，行指向のコマンドにそのまま渡せます．
+
+![同じ配列でも，フォーマット文字列によって区切り文字と引用符の付け方が変わる](figures/jq-format-strings.svg){width="100%" fig-align="center"}
+
+jq 1.7 で使えるフォーマット文字列は次のとおりです．
+出力例は，入力 `["austin_311","US","none"]` に `jq -r` で適用した結果です．
+
+| フォーマット | 変換内容 | 出力例 |
+|---|---|---|
+| `@text` | `tostring` と同じ．文字列以外は JSON 文字列にする | `["austin_311","US","none"]` |
+| `@json` | JSON として出力する | `["austin_311","US","none"]` |
+| `@csv` | 配列を CSV の1行にする．文字列は `"` で囲み，中の `"` は `""` にする | `"austin_311","US","none"` |
+| `@tsv` | 配列を TSV の1行にする | `austin_311⇥US⇥none`（⇥ はタブ） |
+| `@sh` | シェルに渡せるよう `'` で囲み，空白区切りで並べる | `'austin_311' 'US' 'none'` |
+| `@html` | `<` `>` `&` `'` `"` を HTML エンティティに変換する | `[&quot;austin_311&quot;,…]` |
+| `@uri` | URL エンコード（パーセントエンコード）する | `%5B%22austin_311%22%2C…` |
+| `@base64` | Base64 にエンコードする | `WyJhdXN0aW5fMzExIiwi…` |
+| `@base64d` | Base64 をデコードする（`@base64` の逆） | `"YXVzdGluXzMxMQ=="` → `austin_311` |
+: jq のフォーマット文字列
+: {tbl-colwidths="[25,35,40]"}
+
+フォーマット文字列は，文字列補間と組み合わせることもできます．
+この場合，`\( … )` で埋め込む値だけがそのフォーマットで変換されます．
+
+```bash
+$ echo '["a b","c&d"]' | jq -r '@uri "q=\(.[0])"'
+q=a%20b
+```
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: データセット (Dataset)
+    description: |
+      BigQuery のプロジェクト内でテーブルやビューをまとめる最上位のコンテナで，ロケーション・既定の有効期限・アクセス権をここで設定する．
+
+  - def: ロケーション (Location)
+    description: |
+      データセットのデータを保存する場所で，単一リージョン（`asia-northeast1` など）かマルチリージョン（`US`，`EU`）を作成時に選び，あとから変更できない．
+```
+
+:::
+
+References
+----------
+- [Install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)
+- [BigQuery: Update dataset properties（Update default table expiration times）](https://docs.cloud.google.com/bigquery/docs/updating-datasets#table-expiration)
+  - データセット既定値は新規テーブルにだけ適用され，作成時に期限を指定したテーブルでは無視されること．既定値を変更しても既存テーブルは元の期限のままであること
+- [BigQuery: Manage tables（Update a table's expiration time）](https://docs.cloud.google.com/bigquery/docs/managing-tables#updating_a_tables_expiration_time)
+  - テーブル単位の期限の変更方法．期限切れのテーブルはデータごと削除され，タイムトラベル期間内なら復元できること
