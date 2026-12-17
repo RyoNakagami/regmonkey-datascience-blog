@@ -10,7 +10,1130 @@
 <atom:link href="https://ryonakagami.github.io/regmonkey-datascience-blog/index.xml" rel="self" type="application/rss+xml"/>
 <description>日々の徒然勉強日記</description>
 <generator>quarto-1.11.9</generator>
-<lastBuildDate>Tue, 15 Dec 2026 00:00:00 GMT</lastBuildDate>
+<lastBuildDate>Wed, 16 Dec 2026 00:00:00 GMT</lastBuildDate>
+<item>
+  <title>Troubleshooting Ubuntu on a 2016 MacBook Pro</title>
+  <dc:creator>Ryo Nakagami</dc:creator>
+  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/</link>
+  <description><![CDATA[ 
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>対象ハードウェア: MacBook Pro (13-inch, 2016, Thunderbolt 3ポートx 2, Touch Barなし)</li>
+<li><strong>原因はSSDの省電力</strong>: スリープ中にNVMe SSDの電源まで切れ（D3cold），復帰時に応答しなくなる</li>
+<li><strong>直し方は0を書くだけ</strong>: SSDの <code>d3cold_allowed</code> を <code>1</code>（既定，起きない）から <code>0</code>（起きる）にすると，SSDがD3coldに入らなくなる</li>
+<li><strong>設定ファイルが必須</strong>: 値は起動のたびに1へ戻るので，<code>/etc/tmpfiles.d/</code> で毎回0にする</li>
+<li>suspendは <code>Super</code> キーを押して <code>suspend</code>と入力し，<code>Enter</code> を押せば簡単にできる</li>
+</ul>
+</div>
+</div>
+<section id="trouble-1-スリープには入るが戻ってこない" class="level2">
+<h2 class="anchored" data-anchor-id="trouble-1-スリープには入るが戻ってこない">Trouble 1: スリープには入るが，戻ってこない</h2>
+<div id="exr-" class="custom_problem blog-custom-border theorem exercise">
+<p><span class="theorem-title"><strong>Problem 1</strong></span> <span class="def-title">suspendから戻すことができない</span></p>
+<ul>
+<li><code>systemctl suspend</code> や蓋を閉じたあと，キーや電源ボタンを押しても起きない</li>
+</ul>
+</div>
+<p>僕が直面した症状は，スリープに入るところまでは正常ですが，復帰操作をしても画面は黒いままで，電源ボタンの長押しで強制終了するしかないという ものでした．</p>
+<p>今回の <code>MacBookPro13,1</code> では，原因は画面やキーボードではなく，<strong>NVMe SSDの省電力状態</strong>に起因するもので， スリープ中に深く眠りすぎたSSD(= <strong>PCI機器電源状態がD3cold</strong>)が，復帰時に応答しなくなっていたという事象でした．</p>
+<p>なぜSSDが起きないだけでPC全体が固まるのかを理解するために，まずサスペンドの流れを確認します</p>
+<section id="そもそもサスペンドとは" class="level3">
+<h3 class="anchored" data-anchor-id="そもそもサスペンドとは">そもそもサスペンドとは</h3>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title">サスペンド</span></p>
+<ul>
+<li>サスペンドは，作業状態をメモリに残したまま，それ以外を外側から順に止め，起きるときに逆順で戻す動作</li>
+<li>メモリだけは通電し続けるので，復帰すると作業中の画面にすぐ戻れる</li>
+<li>Linux では <code>systemctl suspend</code> や蓋を閉じる操作で入り，復帰時にはカーネルが各デバイスを順に再開させる</li>
+</ul>
+</div>
+<p>今回の環境で使っている deep（S3）では，図&nbsp;1 のように進みます．</p>
+<div id="fig-suspend-flow" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-suspend-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/suspend-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="図&nbsp;1: deep（S3）サスペンドの流れ：外側から順に止め，起きるときは逆順で戻す．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/suspend-flow.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-suspend-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;1: deep（S3）サスペンドの流れ：外側から順に止め，起きるときは逆順で戻す．
+</figcaption>
+</figure>
+</div>
+<p><span class="mini-section">眠るとき</span></p>
+<ol type="1">
+<li><strong>受付</strong>: <code>systemctl suspend</code> や蓋を閉じる操作を，systemd が受け取る</li>
+<li><strong>アプリを止める</strong>: 未書き込みのデータをディスクへ書き出し，全プロセスを凍結する．アプリは終了せず，一時停止するだけ</li>
+<li><strong>機器を止める</strong>: カーネルが画面・Wi-Fi・USB・SSDなどのドライバに停止を指示し，各機器が省電力状態に入る</li>
+<li><strong>CPUを止める</strong>: CPUコアを1つだけ残して停止する</li>
+<li><strong>ファームウェアに渡す</strong>: Mac側のファームウェアが本体の電源をほぼ落とす．メモリだけは，内容を保つためにわずかに通電し続ける</li>
+</ol>
+<p><span class="mini-section">起きるとき</span></p>
+<ol type="1">
+<li>電源ボタン・キー・蓋などの信号で，ファームウェアが動き出す</li>
+<li>通常の起動とは違い，メモリに残っているカーネルの続きへ戻る</li>
+<li>残りのCPUコアと各機器を起こす</li>
+<li>プロセスの凍結を解除すると，元の画面（通常はロック画面）に戻る</li>
+</ol>
+</section>
+<section id="今回の不具合の機序" class="level3">
+<h3 class="anchored" data-anchor-id="今回の不具合の機序">今回の不具合の機序</h3>
+<p>今回の不具合は，眠るときの「機器を止める」でSSDが電源ごと切れ（D3cold），起きるときの「CPU・機器を起こす」でSSDが応答しないために起きます．</p>
+<div id="fig-suspend-failure" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-suspend-failure-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/suspend-failure.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="図&nbsp;2: 対策前の流れ：スリープ中にSSDがD3coldに入り，復帰時の再開要求に応答しない．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/suspend-failure.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-suspend-failure-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;2: 対策前の流れ：スリープ中にSSDがD3coldに入り，復帰時の再開要求に応答しない．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;2 のように，OSは再開しようとしますが，OS本体が入っているSSDが応答しません．</p>
+<p><span class="mini-section">MBP 13.1 でよく知られた問題</span></p>
+<p>MBPのLinux対応まとめである<a href="https://github.com/Dunedan/mbp-2016-linux#suspend--hibernation">State of Linux on the MacBook Pro 2016 &amp; 2017</a>には以下のような記述があります</p>
+<blockquote class="blockquote">
+<p>Putting the MacBook Pro into suspend mode works on all models, but successful resume requires additional prerequisites as explained below.</p>
+<p>Models with Apple’s NVMe controller (MacBookPro13,1, MacBookPro13,2, MacBookPro14,1 and MacBookPro14,2) require disabling the d3cold PCIe power state for the NVMe controller to successfully wake up again:</p>
+</blockquote>
+<p>つまるところ，13.1などのApple製NVMe搭載機で，suspendやhybernationからの復帰には<code>d3cold</code>の無効化が必要ということです．</p>
+</section>
+<section id="自分の機種が当てはまるか確認する" class="level3">
+<h3 class="anchored" data-anchor-id="自分の機種が当てはまるか確認する">自分の機種が当てはまるか確認する</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cat</span> /sys/class/dmi/id/product_name</span>
+<span id="cb1-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">lspci</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-nn</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-Ei</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'nvme|non-volatile|mass storage|vga|display'</span></span>
+<span id="cb1-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cat</span> /sys/power/mem_sleep</span>
+<span id="cb1-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cat</span> /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed</span></code></pre></div></div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>コマンド</th>
+<th>確認していること</th>
+<th>今回の結果</th>
+<th>わかること</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>cat /sys/class/dmi/id/product_name</code></td>
+<td>Macの機種</td>
+<td><code>MacBookPro13,1</code></td>
+<td>復帰しない報告がある機種</td>
+</tr>
+<tr class="even">
+<td><code>lspci -nn | grep ...</code></td>
+<td>SSDとGPUの型番，PCIアドレス</td>
+<td>SSD: <code>01:00.0 Apple S3X NVMe [106b:2003]</code><br>GPU: <code>Intel Iris 540</code></td>
+<td>問題のSSDを積んでいる．AMD GPU由来ではない</td>
+</tr>
+<tr class="odd">
+<td><code>cat /sys/power/mem_sleep</code></td>
+<td>サスペンドの方式</td>
+<td><code>s2idle [deep]</code></td>
+<td><code>[ ]</code> で囲まれたdeepを使用中</td>
+</tr>
+<tr class="even">
+<td><code>cat .../d3cold_allowed</code></td>
+<td>SSDをD3coldに入れてよいか</td>
+<td><code>1</code></td>
+<td>許可されたまま．対策前の状態</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>解決策を読む前に
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><code>MacBookPro13,2</code>・<code>14,1</code>・<code>14,2</code> も同じ対策の対象</li>
+<li>SSDのアドレスが <code>01:00.0</code> と違う場合は，以降のコマンドを読み替える必要あり</li>
+<li>15インチのAMD GPU搭載機は，内蔵のIntel GPUで動いていないと復帰できないという別の制約がある</li>
+</ul>
+</div>
+</div>
+</section>
+</section>
+<section id="solutionssdをd3coldに入れない" class="level2">
+<h2 class="anchored" data-anchor-id="solutionssdをd3coldに入れない">Solution：SSDをD3coldに入れない</h2>
+<div id="fig-suspend-fixed" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-suspend-fixed-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/suspend-fixed.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="図&nbsp;3: 対策後の流れ：SSDはD3hotで待機し，復帰時の再開要求に応答する．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/suspend-fixed.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-suspend-fixed-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;3: 対策後の流れ：SSDはD3hotで待機し，復帰時の再開要求に応答する．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;3 のとおり，変わるのはスリープ中のSSDの状態だけで，OS側は同じdeepスリープのままです．</p>
+<p><span class="mini-section">手順1：一時的に試す</span></p>
+<p>作業中のファイルを保存してから実行します．スリープしたら30秒ほど置き，キーか電源ボタンを短く押します．復帰に1分ほどかかることがあるので，2分は待ってください．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">echo</span> 0 <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> tee /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed</span>
+<span id="cb2-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">systemctl</span> suspend</span></code></pre></div></div>
+<p><span class="mini-section">手順2：復帰できたら永続化する</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">echo</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'w /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed - - - - 0'</span> <span class="dt" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">\</span></span>
+<span id="cb3-2">  <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> tee /etc/tmpfiles.d/mbp-nvme-d3cold.conf</span>
+<span id="cb3-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> reboot</span></code></pre></div></div>
+<div id="fig-tmpfiles-persist" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-tmpfiles-persist-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/tmpfiles-persist.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="図&nbsp;4: 永続化の仕組み：起動のたびに systemd-tmpfiles が0を書き戻す．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/tmpfiles-persist.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-tmpfiles-persist-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;4: 永続化の仕組み：起動のたびに systemd-tmpfiles が0を書き戻す．
+</figcaption>
+</figure>
+</div>
+<p>手順1だけでは，次の再起動で値が1に戻り，元の症状に戻ります．図&nbsp;4 のように，設定ファイルを置いておくと起動のたびに0が書き込まれます．</p>
+<p><span class="mini-section">手順3：再起動後に確認する</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cat</span> /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed   <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 0ならOK</span></span></code></pre></div></div>
+<p><code>0</code> を確認したら，もう一度スリープし，最後に蓋の開閉でも復帰するか試します．</p>
+<p><span class="mini-section">元に戻す</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> rm /etc/tmpfiles.d/mbp-nvme-d3cold.conf</span>
+<span id="cb5-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> reboot</span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>設定行の読み方
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">w</span> /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-</span> 0</span></code></pre></div></div>
+<div class="no-border-top-table">
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>部分</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>w</code></td>
+<td>既存のファイルに書き込む（write）</td>
+</tr>
+<tr class="even">
+<td><code>/sys/...</code></td>
+<td>書き込み先</td>
+</tr>
+<tr class="odd">
+<td><code>- - - -</code></td>
+<td>権限・所有者・グループ・保持期間．今回は使わないので省略</td>
+</tr>
+<tr class="even">
+<td><code>0</code></td>
+<td>書き込む値</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</section>
+<section id="trouble-2-起動音を消したい" class="level2">
+<h2 class="anchored" data-anchor-id="trouble-2-起動音を消したい">Trouble 2: 起動音を消したい</h2>
+<div id="exr-" class="custom_problem blog-custom-border theorem exercise">
+<p><span class="theorem-title"><strong>Problem 2</strong></span> <span class="def-title">電源を入れるたびに起動音が鳴る</span></p>
+<ul>
+<li>Ubuntu を入れたあとも，電源投入や再起動のたびに Mac の起動音が鳴る</li>
+<li>Ubuntu 側で音量をミュートにしても止まらない</li>
+</ul>
+</div>
+<p>起動音を鳴らしているのは Ubuntu ではなく，OS より前に動く <strong>Mac のファームウェア</strong>です． ファームウェアは本体内の <strong>NVRAM</strong> に保存された <code>StartupMute</code> という変数を見て，鳴らすかどうかを決めています． そのため，Ubuntu の音量ではなく，この変数を書き換える必要があります．</p>
+<div id="fig-startup-chime-owner" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-startup-chime-owner-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/startup-chime-owner.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="図&nbsp;5: 起動音の持ち主：鳴らすのは OS より前に動くファームウェアで，Ubuntu の音量設定は届かない．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/startup-chime-owner.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-startup-chime-owner-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;5: 起動音の持ち主：鳴らすのは OS より前に動くファームウェアで，Ubuntu の音量設定は届かない．
+</figcaption>
+</figure>
+</div>
+<section id="そもそも-nvram-変数とは" class="level3">
+<h3 class="anchored" data-anchor-id="そもそも-nvram-変数とは">そもそも NVRAM 変数とは</h3>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 2</strong></span> <span class="def-title">NVRAM 変数（EFI 変数）</span></p>
+<ul>
+<li>電源を切っても消えない，ファームウェア用の設定値の保存領域</li>
+<li>Mac は起動音の有無を <code>StartupMute</code> という変数で決める</li>
+</ul>
+</div>
+<p>UEFI で起動している Linux からは，EFI 変数が <code>/sys/firmware/efi/efivars/</code> 配下に「変数名-GUID」というファイルとして見えます（efivarfs）． このファイルに書き込むと，カーネルがファームウェアを通して NVRAM に保存します．</p>
+<p><span class="mini-section">ファイルの中身</span></p>
+<ol type="1">
+<li><strong>先頭4バイト</strong>: 変数の属性．<code>07 00 00 00</code> は「電源を切っても残す・起動中も OS からも読み書きできる」を表す</li>
+<li><strong>5バイト目以降</strong>: 変数の値．<code>StartupMute</code> では <code>01</code> でミュート，<code>00</code> で鳴る</li>
+</ol>
+<p><span class="mini-section">macOS での設定との関係</span></p>
+<p>macOS が残っていれば，システム設定のサウンドや <code>sudo nvram StartupMute=%01</code> でも同じ変数を書き換えられます． Ubuntu だけの環境では，efivars のファイルへ直接書き込みます．</p>
+</section>
+<section id="現在の設定を確認する" class="level3">
+<h3 class="anchored" data-anchor-id="現在の設定を確認する">現在の設定を確認する</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">V</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span>/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82</span>
+<span id="cb7-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ls</span> /sys/firmware/efi</span>
+<span id="cb7-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ls</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span>
+<span id="cb7-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> hexdump <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-C</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span>
+<span id="cb7-5"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">lsattr</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span></code></pre></div></div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>コマンド</th>
+<th>確認していること</th>
+<th>結果の読み方</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ls /sys/firmware/efi</code></td>
+<td>UEFI で起動しているか</td>
+<td>ディレクトリがあれば UEFI．無ければ efivars は使えない</td>
+</tr>
+<tr class="even">
+<td><code>ls "$V"</code></td>
+<td><code>StartupMute</code> 変数があるか</td>
+<td>無ければ未設定で，起動音は鳴る</td>
+</tr>
+<tr class="odd">
+<td><code>sudo hexdump -C "$V"</code></td>
+<td>変数の値</td>
+<td>末尾が <code>01</code> ならミュート，<code>00</code> なら鳴る</td>
+</tr>
+<tr class="even">
+<td><code>lsattr "$V"</code></td>
+<td>書き込み保護の有無</td>
+<td><code>i</code> が付いていれば，書き込む前に <code>chattr -i</code> で外す</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>解決策を読む前に
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><strong>ファイル名を間違えると別のEFI変数を書き換えるおそれがある</strong>ので，<code>V=</code> の行は手で打たずにコピーする</li>
+<li>書き換わるのは本体の NVRAM なので，Ubuntu を入れ直しても設定は残る</li>
+<li>macOS が使える場合は，macOS 側で設定するほうが安全</li>
+</ul>
+</div>
+</div>
+</section>
+</section>
+<section id="solutionnvram-の-startupmute-に-01-を書く" class="level2">
+<h2 class="anchored" data-anchor-id="solutionnvram-の-startupmute-に-01-を書く">Solution：NVRAM の StartupMute に 01 を書く</h2>
+<div id="fig-startup-mute" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-startup-mute-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/startup-mute.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="図&nbsp;6: 起動音を消す仕組み：Ubuntu から StartupMute に 01 を書き，次の起動からファームウェアが鳴らさなくなる．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/figures/startup-mute.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-startup-mute-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;6: 起動音を消す仕組み：Ubuntu から StartupMute に 01 を書き，次の起動からファームウェアが鳴らさなくなる．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;6 のとおり，Ubuntu から書いた値は NVRAM に残り，次の電源投入でファームウェアが読みます．</p>
+<p><span class="mini-section">手順1：ミュートの値を書き込む</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">V</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span>/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82</span>
+<span id="cb8-2"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 変数が既にある場合だけ書き込み保護を外す</span></span>
+<span id="cb8-3"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">[</span> <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">-e</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span> <span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">]</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">&amp;&amp;</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> chattr <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-i</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span>
+<span id="cb8-4"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># ミュート（先頭4バイトは属性，最後の01が値）</span></span>
+<span id="cb8-5"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">printf</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'\007\000\000\000\001'</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> tee <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span> <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&gt;</span>/dev/null</span>
+<span id="cb8-6"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 確認：末尾が 01 ならOK</span></span>
+<span id="cb8-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> hexdump <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-C</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span></code></pre></div></div>
+<p><span class="mini-section">手順2：再起動して確認する</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> reboot</span></code></pre></div></div>
+<p>電源が入ったときに起動音が鳴らなければ完了です．</p>
+<p><span class="mini-section">元に戻す</span></p>
+<p>鳴るように戻すときは，<code>printf</code> の最後の <code>\001</code> を <code>\000</code> に変えて，全体を実行し直します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">V</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span>/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82</span>
+<span id="cb10-2"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">[</span> <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">-e</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span> <span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">]</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">&amp;&amp;</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> chattr <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-i</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span>
+<span id="cb10-3"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">printf</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'\007\000\000\000\000'</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> tee <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span> <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&gt;</span>/dev/null</span>
+<span id="cb10-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> hexdump <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-C</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$V</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>   <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 末尾が 00 ならOK</span></span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>書き込む値の読み方
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">printf</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'\007\000\000\000\001'</span></span></code></pre></div></div>
+<div class="no-border-top-table">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>部分</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>\007\000\000\000</code></td>
+<td>属性（4バイト）．<code>07</code> は不揮発・起動中アクセス可・OS からアクセス可の3つを合わせた値</td>
+</tr>
+<tr class="even">
+<td><code>\001</code></td>
+<td>値（1バイト）．<code>01</code> でミュート，<code>00</code> で鳴る</td>
+</tr>
+<tr class="odd">
+<td><code>printf</code> の8進数表記</td>
+<td><code>\007</code> は8進数の7で，1バイトの <code>07</code> を出力する．<code>echo</code> だと末尾に改行が付くので使わない</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</section>
+<section id="appendix-ハイバネーションとサスペンドの違い" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-ハイバネーションとサスペンドの違い">Appendix: ハイバネーションとサスペンドの違い</h2>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 3</strong></span> <span class="def-title">ハイバネーション</span></p>
+<ul>
+<li>作業状態を丸ごとディスクに書き出して，電源を完全に切る機能</li>
+<li>Linux では <code>systemctl hibernate</code> で入る．</li>
+</ul>
+</div>
+<p>次に電源を入れると，書き出した内容をメモリに読み戻し，続きから再開します．</p>
+<ul>
+<li>サスペンドは机の上をそのままにした仮眠</li>
+<li>ハイバネーションは机の上を写真に撮って片付け，あとで元どおりに並べ直す方法</li>
+</ul>
+<p><span class="mini-section">流れ</span></p>
+<ol type="1">
+<li>サスペンドと同じように，アプリを凍結する</li>
+<li>メモリの内容を圧縮し，ディスクの swap 領域に書き出す</li>
+<li>電源を完全に切る</li>
+<li>次の電源オンではまず普通に起動が始まり，途中でカーネルが swap 内の保存データを見つける</li>
+<li>それをメモリに戻し，凍結を解除して元の画面に戻る</li>
+</ol>
+<p><span class="mini-section">サスペンドとの使い分け</span></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th></th>
+<th>サスペンド</th>
+<th>ハイバネーション</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>電池の減り</td>
+<td>少しずつ減る</td>
+<td>ほぼゼロ</td>
+</tr>
+<tr class="even">
+<td>電池が切れたら</td>
+<td>作業状態は消える</td>
+<td>残る</td>
+</tr>
+<tr class="odd">
+<td>復帰</td>
+<td>数秒程度</td>
+<td>起動と同じくらいかかる</td>
+</tr>
+<tr class="even">
+<td>必要なもの</td>
+<td>特になし</td>
+<td>メモリの使用量が収まる大きさの swap</td>
+</tr>
+<tr class="odd">
+<td>向く場面</td>
+<td>数時間〜一晩</td>
+<td>数日放置</td>
+</tr>
+</tbody>
+</table>
+<p>両者を組み合わせた suspend-then-hibernate もあります．最初はサスペンドし，一定時間たつと自動でハイバネーションに移る方式です．</p>
+<p><span class="mini-section">この MacBook Pro では</span></p>
+<p>Ubuntu では標準で使えるようになっておらず，swap の拡張と，起動時に保存場所を教える <code>resume=</code> の設定が必要です． またこの機種では，サスペンドとハイバネーションへの対応は「一部動作」という扱いなので，設定しても安定して復帰できるとは限りません（<a href="https://github.com/Dunedan/mbp-2016-linux#suspend--hibernation">State of Linux on the MacBook Pro 2016 &amp; 2017</a>）．</p>
+</section>
+<section id="用語集" class="level2">
+<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
+<div class="glossary-container">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb12-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span></span>
+<span id="cb12-2"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> suspend-then-hibernate</span></span>
+<span id="cb12-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-4">      最初はサスペンドし，一定時間たつと自動でハイバネーションに移る systemd のスリープ方式．短時間ならサスペンドの速い復帰を使い，長く放置したときは電池切れで作業状態を失わないようにする．移るまでの時間は `/etc/systemd/sleep.conf` の `HibernateDelaySec=` で決める．</span>
+<span id="cb12-5"></span>
+<span id="cb12-6"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> /sys/power/mem_sleep</span></span>
+<span id="cb12-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-8">      サスペンド（suspend-to-RAM）をどの方式で行うかを表示・選択する sysfs のファイル．`cat` するとその機種で使える方式が `s2idle [deep]` のように並び，`[ ]` で囲まれたものが現在の方式となる．`echo s2idle | sudo tee /sys/power/mem_sleep` のように方式名を書き込むと，以降の `systemctl suspend` がその方式で眠る．書き換えた値は再起動で既定値に戻り，起動時から変えたいときはカーネルパラメータ `mem_sleep_default=` を使う．</span>
+<span id="cb12-9"></span>
+<span id="cb12-10"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> deep / s2idle (Suspend-to-RAM / Suspend-to-Idle)</span></span>
+<span id="cb12-11"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-12">      `/sys/power/mem_sleep` で選べる Linux のサスペンドの方式．`deep` は ACPI の S3 にあたり，メモリだけを通電したまま本体の電源をほぼ落とすので電池の減りが少なく，復帰時にはファームウェアが動き出してからカーネルの続きへ戻る．`s2idle` はファームウェアを使わずカーネルだけでプロセスを凍結し，機器を省電力状態にして CPU を最も深いアイドルに入れる方式で，復帰しやすい代わりに電池の減りが速い．ほかに ACPI の S1 にあたる `shallow` があるが，最近の機種ではほとんど使えない．</span>
+<span id="cb12-13"></span>
+<span id="cb12-14"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> PCI 機器 (PCI デバイス, PCI / PCI Express)</span></span>
+<span id="cb12-15"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-16">      CPU とチップセットに PCI 系のバスで接続された機器のこと．現在のノート PC では，SSD（NVMe）・GPU・Wi-Fi・USB や Thunderbolt のコントローラなど，基板に組み込まれた主要な機器の多くが PCI Express（PCIe）で接続されている．PCIe は旧来の PCI の後継で，ソフトウェアからは同じ仕組みで扱えるため，まとめて PCI 機器と呼ぶ．OS はベンダー ID とデバイス ID で機器を識別し，PCI の電源管理（D0〜D3cold）で機器ごとに省電力状態を切り替える．Linux では `lspci` で一覧でき，`/sys/bus/pci/devices/` 配下に機器ごとのディレクトリが並ぶ．</span>
+<span id="cb12-17"></span>
+<span id="cb12-18"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> d3cold_allowed</span></span>
+<span id="cb12-19"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-20">      PCI デバイスが D3cold に入ることを許すかどうかを決める sysfs のファイル．`/sys/bus/pci/devices/&lt;アドレス&gt;/d3cold_allowed` にあり，`1` で許可，`0` で禁止となる．`0` にするとそのデバイスはスリープ中も D3hot までしか下がらず，電源が残るので復帰時に応答できる．値は起動のたびにカーネルの既定値（`1`）へ戻る．</span>
+<span id="cb12-21"></span>
+<span id="cb12-22"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> NVMe (Non-Volatile Memory Express)</span></span>
+<span id="cb12-23"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-24">      PCIe バスに直結した SSD を扱うための通信規格．SATA より高速で，OS からは PCI デバイスとして見えるため，PCI の電源状態（D0〜D3cold）の管理をそのまま受ける．MacBookPro13,1 の内蔵 SSD は Apple 独自の NVMe コントローラ（`Apple S3X NVMe`）を使っている．</span>
+<span id="cb12-25"></span>
+<span id="cb12-26"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> sysfs (/sys)</span></span>
+<span id="cb12-27"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-28">      カーネル内部のデバイスやドライバの情報を，ファイルとして読み書きできるようにした仮想ファイルシステム．`/sys` にマウントされ，`cat` で現在値を読み，`echo 値 | sudo tee ファイル` で設定を変えられる．ディスク上の実体はないので，書き換えた値は再起動で消える．</span>
+<span id="cb12-29"></span>
+<span id="cb12-30"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> PCI アドレス (0000:01:00.0)</span></span>
+<span id="cb12-31"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-32">      PCI デバイスの位置を「ドメイン:バス:デバイス.ファンクション」で表した番号．`lspci` では先頭のドメイン `0000:` を省いて `01:00.0` と表示される．機種や構成によって変わるので，`/sys/bus/pci/devices/` 配下のパスを書くときは自分の環境の `lspci` の結果に読み替える．</span>
+<span id="cb12-33"></span>
+<span id="cb12-34"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> lspci -nn</span></span>
+<span id="cb12-35"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-36">      接続されている PCI デバイスを一覧表示するコマンド `lspci` に，ベンダー ID とデバイス ID を `[106b:2003]` の形で併記させるオプション．`106b` は Apple を表すベンダー ID で，ID で照合すると製品名の表記ゆれに左右されずに該当デバイスを特定できる．</span>
+<span id="cb12-37"></span>
+<span id="cb12-38"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> DMI (/sys/class/dmi/id/product_name)</span></span>
+<span id="cb12-39"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-40">      ファームウェアが OS に渡す，機種名やメーカーなどのハードウェア情報（DMI/SMBIOS）．Linux では `/sys/class/dmi/id/` 配下に展開され，`product_name` を読むと Mac の機種 ID（`MacBookPro13,1` など）が得られる．既知の不具合情報と自分の機種を照合するときに使う．</span>
+<span id="cb12-41"></span>
+<span id="cb12-42"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> systemd-tmpfiles (/etc/tmpfiles.d)</span></span>
+<span id="cb12-43"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-44">      起動時などに，設定ファイルの指示に従ってファイルやディレクトリの作成・削除・書き込みを行う systemd のツール．`/etc/tmpfiles.d/*.conf` に1行1指示で書き，`w パス - - - - 値` という行は「そのファイルが存在すれば値を書き込む」という意味になる．sysfs のように再起動で値が戻る設定を，起動のたびに書き直して永続化するのに使える．</span>
+<span id="cb12-45"></span>
+<span id="cb12-46"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> NVRAM / EFI 変数 (efivars)</span></span>
+<span id="cb12-47"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-48">      ファームウェアが電源を切っても保持する設定値（NVRAM）のこと．UEFI 機では EFI 変数として管理され，Linux からは `/sys/firmware/efi/efivars/` 配下に「変数名-GUID」というファイル名で見える．ファイルの先頭4バイトは属性で，残りが値になる．書き換えるとファームウェアの動作が変わるので，対象のファイル名は必ずコピーして使う．</span>
+<span id="cb12-49"></span>
+<span id="cb12-50"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> StartupMute</span></span>
+<span id="cb12-51"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-52">      Mac の起動音を鳴らすかどうかを決める NVRAM 変数．Apple の GUID `7c436110-ab2a-4bbb-a880-fe41995c9f82` に属し，値が `01` でミュート，`00` で鳴る．macOS 上の `nvram StartupMute=%01` に相当する操作を，Linux からは efivars のファイルへの書き込みで行う．</span>
+<span id="cb12-53"></span>
+<span id="cb12-54"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> chattr -i</span></span>
+<span id="cb12-55"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-56">      ファイルから immutable（変更不可）属性を外すコマンド．efivarfs は誤操作を防ぐため，多くの EFI 変数ファイルに immutable 属性を付けており，そのままでは root でも書き込めない．書き換える直前に `chattr -i` で属性を外す．</span>
+<span id="cb12-57"></span>
+<span id="cb12-58"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> lsattr</span></span>
+<span id="cb12-59"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-60">      ファイルに付いている拡張属性を表示するコマンド．出力に `i` が含まれていれば immutable（変更不可）属性が付いており，root でも書き込めない．`chattr` で属性を変える前後に，状態を確かめるのに使う．</span>
+<span id="cb12-61"></span>
+<span id="cb12-62"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> hexdump -C</span></span>
+<span id="cb12-63"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb12-64">      ファイルの中身を1バイトずつ16進数で表示するコマンド `hexdump` の表示形式の1つ．左にオフセット，中央に16進数，右に ASCII 文字を並べる．EFI 変数のように文字ではなくバイト列で値を持つファイルを確かめるのに使い，`StartupMute` なら `07 00 00 00 01` の末尾が値となる．</span></code></pre></div></div>
+</div>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://github.com/Dunedan/mbp-2016-linux">Dunedan/mbp-2016-linux（State of Linux on the MacBook Pro 2016 &amp; 2017）</a></li>
+</ul>
+
+
+</section>
+
+ ]]></description>
+  <category>Ubuntu</category>
+  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-16-mbp-with-ubuntu/</guid>
+  <pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate>
+</item>
 <item>
   <title>手動ダウンロードした deb ファイルのバージョンを確認する</title>
   <dc:creator>Ryo Nakagami</dc:creator>
@@ -2937,6 +4060,997 @@ font-style: inherit;">|</span></span>
   <category>business</category>
   <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-06-tv-commercial-target/</guid>
   <pubDate>Sun, 06 Dec 2026 00:00:00 GMT</pubDate>
+</item>
+<item>
+  <title>今まで使用できていたBluetoothが突然機能しなくなった</title>
+  <dc:creator>Ryo Nakagami</dc:creator>
+  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/</link>
+  <description><![CDATA[ 
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>環境: Ubuntu 24.04 on a MBP 2016(13,1)</li>
+<li><strong>MBP 13,1 の Bluetooth は USB ではなく UART につながっている</strong>: Broadcom 製チップ（ACPI 名 <code>BCM2E7C</code>）を <code>hci_uart</code> ドライバ（Broadcom 用の <code>hci_bcm</code>）が UART 越しに動かしている</li>
+<li><strong><code>hci_uart</code> を読み込み直したら復活した</strong>: <code>bluetoothd</code> を止めてから <code>hci_uart</code> を外して入れ直し，チップの初期化を待ってから <code>bluetoothd</code> を起動し直す</li>
+<li><strong><code>bluetoothctl list</code> に <code>Controller</code> が出れば復活</strong>: 出なければ rfkill・カーネル更新・カーネルログを順に確認する</li>
+</ul>
+</div>
+</div>
+<section id="何が起こっていたのか" class="level2">
+<h2 class="anchored" data-anchor-id="何が起こっていたのか">何が起こっていたのか？</h2>
+<div id="exr-" class="custom_problem blog-custom-border theorem exercise">
+<p><span class="theorem-title"><strong>Problem 1</strong></span> <span class="def-title">昨日まで使えていた Bluetooth が使えない</span></p>
+<ul>
+<li>設定を変えた覚えはないのに，Bluetooth のマウスやイヤホンがつながらなくなった</li>
+</ul>
+</div>
+<p>まず <code>journalctl</code> でカーネルログを確認してみます</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">$</span> sudo journalctl <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-k</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-b</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--no-pager</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-iE</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'bluetooth|hci0|hci_uart'</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">tail</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-30</span></span>
+<span id="cb1-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">...</span></span>
+<span id="cb1-3"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">Dec</span> 04 19:55:56 kirby-no-mbp kernel: Bluetooth: hci0: BCM: Reset failed <span class="er" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">(</span><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">-110</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">)</span></span></code></pre></div></div>
+<p>Bluetoothチップの初期化に失敗していることがわかりました．ここからどう直したのかを以下解説します．</p>
+<section id="mbp-131-の-bluetooth-はどうつながっているか" class="level3">
+<h3 class="anchored" data-anchor-id="mbp-131-の-bluetooth-はどうつながっているか">MBP 13,1 の Bluetooth はどうつながっているか</h3>
+<p>一般的なノート PC の内蔵 Bluetooth は，基板上で <strong>USB</strong> につながっていて，<code>btusb</code> ドライバで動きます． 一方 MBP 13,1 の Bluetooth は，Broadcom 製のチップが <strong>UART（シリアル通信）</strong> につながっています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>一般的なノート PC</th>
+<th>MBP 13,1</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>接続方式</td>
+<td>USB</td>
+<td>UART</td>
+</tr>
+<tr class="even">
+<td>ドライバ</td>
+<td><code>btusb</code></td>
+<td><code>hci_uart</code>（Broadcom 用の <code>hci_bcm</code>）</td>
+</tr>
+<tr class="odd">
+<td>チップの見つけ方</td>
+<td>USB の列挙（<code>lsusb</code>）</td>
+<td>ACPI のデバイス表（<code>BCM2E7C</code>）</td>
+</tr>
+<tr class="even">
+<td>チップの電源制御</td>
+<td>USB の電源管理</td>
+<td>Apple 独自の ACPI メソッド（<code>BTPU</code>・<code>BTPD</code> など）</td>
+</tr>
+</tbody>
+</table>
+<p>UART は USB のように「挿されたら自動で見つかる」仕組みを持ちません． カーネルはファームウェアの ACPI 表から「このシリアルポートの先に Bluetooth チップがいる」と知り，<code>hci_uart</code> をそのポートに結び付けて初めて Bluetooth アダプタ（<code>hci0</code>）が現れます． そのため，USB の Bluetooth より<strong>ドライバ・ACPI・シリアルポートのどこか1か所が崩れただけで，アダプタごと見えなくなりやすい</strong>構成です．</p>
+<p><span class="mini-section">MBP 13,1 でよく知られた問題</span></p>
+<p><a href="https://github.com/Dunedan/mbp-2016-linux#bluetooth">State of Linux on the MacBook Pro 2016 &amp; 2017</a> には以下のような記述があります．</p>
+<blockquote class="blockquote">
+<p>Works out of the box, except for the models without Touch Bar, which still suffer from a bug</p>
+</blockquote>
+<p>関連する <a href="https://github.com/Dunedan/mbp-2016-linux/issues/29">issue #29</a> では，ドライバの初期化に失敗したとき，カーネルログに次のような行が出ると報告されています．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb2-1">hci_bcm BCM2E7C:00: BCM irq: -22</span>
+<span id="cb2-2">hci_bcm BCM2E7C:00: invalid platform data</span>
+<span id="cb2-3">hci_bcm: probe of BCM2E7C:00 failed with error -22</span></code></pre></div></div>
+</section>
+<section id="自分の環境がどこで止まっているか確認する" class="level3">
+<h3 class="anchored" data-anchor-id="自分の環境がどこで止まっているか確認する">自分の環境がどこで止まっているか確認する</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cat</span> /sys/class/dmi/id/product_name</span>
+<span id="cb3-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">uname</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-r</span></span>
+<span id="cb3-3"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">rfkill</span> list bluetooth</span>
+<span id="cb3-4"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">systemctl</span> is-active bluetooth</span>
+<span id="cb3-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">bluetoothctl</span> list</span>
+<span id="cb3-6"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ls</span> /sys/bus/acpi/devices/ <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> BCM2E7C</span>
+<span id="cb3-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> journalctl <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-k</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-b</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-iE</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'bluetooth|hci|BCM2E7C'</span></span></code></pre></div></div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>コマンド</th>
+<th>確認していること</th>
+<th>正常なら</th>
+<th>異常のときに疑う層</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>cat .../product_name</code></td>
+<td>Mac の機種</td>
+<td><code>MacBookPro13,1</code></td>
+<td>別機種なら UART 構成とは限らない</td>
+</tr>
+<tr class="even">
+<td><code>uname -r</code></td>
+<td>動いているカーネル</td>
+<td>—</td>
+<td>不調になる直前に更新していれば退行を疑う</td>
+</tr>
+<tr class="odd">
+<td><code>rfkill list bluetooth</code></td>
+<td>無線の遮断</td>
+<td><code>Soft blocked: no</code></td>
+<td>rfkill（設定で OFF になっている）</td>
+</tr>
+<tr class="even">
+<td><code>systemctl is-active bluetooth</code></td>
+<td><code>bluetoothd</code> の稼働</td>
+<td><code>active</code></td>
+<td>ユーザー空間のサービス</td>
+</tr>
+<tr class="odd">
+<td><code>bluetoothctl list</code></td>
+<td>アダプタの有無</td>
+<td><code>Controller ...</code> が1行出る</td>
+<td>出なければドライバ層</td>
+</tr>
+<tr class="even">
+<td><code>ls ... \| grep BCM2E7C</code></td>
+<td>ACPI がチップを報告しているか</td>
+<td><code>BCM2E7C:00</code></td>
+<td>出なければファームウェア側</td>
+</tr>
+<tr class="odd">
+<td><code>journalctl -k -b \| grep ...</code></td>
+<td>ドライバの初期化ログ</td>
+<td>エラーなし</td>
+<td><code>failed with error</code> があればドライバ層</td>
+</tr>
+</tbody>
+</table>
+<!-- TODO: 今回の実機での各コマンドの結果を表に追記する -->
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>解決策を読む前に
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>上の表で<strong>上から順に</strong>見て，最初に異常が出た層から対処する</li>
+<li>アダプタ（<code>hci0</code>）が見えていて rfkill も外れているなら，問題は接続先の機器側（ペアリング情報）の可能性が高い</li>
+<li>サスペンド復帰後に限って起きる場合は，<a href="../../posts/2026-12-16-mbp-with-ubuntu/index.html">サスペンドから復帰しない問題</a> と同じく，スリープ中の機器の電源状態が絡んでいる可能性がある</li>
+</ul>
+</div>
+</div>
+</section>
+</section>
+<section id="solutionhci_uart-を読み込み直す" class="level2">
+<h2 class="anchored" data-anchor-id="solutionhci_uart-を読み込み直す">Solution：hci_uart を読み込み直す</h2>
+<p>UART につながったチップは USB のように抜き挿しできないので，代わりにドライバ <code>hci_uart</code> を外して読み込み直し，チップの初期化をやり直させます． 兄弟機の MacBookPro14,1 で同じ症状が出たときにも，この操作が使われています．</p>
+<p><span class="mini-section">手順1：読み込み直す</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> systemctl stop bluetooth</span>
+<span id="cb4-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> modprobe <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-r</span> hci_uart <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">&amp;&amp;</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sleep</span> 2 <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">&amp;&amp;</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> modprobe hci_uart</span>
+<span id="cb4-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sleep</span> 8</span>
+<span id="cb4-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> systemctl start bluetooth</span>
+<span id="cb4-5"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> dmesg <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-iE</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'hci0|hci_uart'</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">tail</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-10</span></span>
+<span id="cb4-6"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">bluetoothctl</span> list</span></code></pre></div></div>
+<p><span class="mini-section">手順2：確認する</span></p>
+<p><code>bluetoothctl list</code> に次のような行が出れば復活です．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb5-1">Controller XX:XX:XX:XX:XX:XX ...</span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>コマンドの読み方
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<div class="no-border-top-table">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>行</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>systemctl stop bluetooth</code></td>
+<td>先に <code>bluetoothd</code> を止め，読み込み直しの途中でアダプタを触らせない</td>
+</tr>
+<tr class="even">
+<td><code>modprobe -r hci_uart &amp;&amp; sleep 2 &amp;&amp; modprobe hci_uart</code></td>
+<td>ドライバを外し，2秒置いてから読み込み直す．<code>&amp;&amp;</code> でつないでいるので，外すのに失敗したらそこで止まる</td>
+</tr>
+<tr class="odd">
+<td><code>sleep 8</code></td>
+<td>ドライバがチップの初期化を終えるのを待つ</td>
+</tr>
+<tr class="even">
+<td><code>systemctl start bluetooth</code></td>
+<td>初期化が終わったアダプタに対して <code>bluetoothd</code> を起動し直す</td>
+</tr>
+<tr class="odd">
+<td><code>dmesg \| grep -iE 'hci0\|hci_uart'</code></td>
+<td>読み込み直したときのカーネルログを確認する</td>
+</tr>
+<tr class="even">
+<td><code>bluetoothctl list</code></td>
+<td>OS がアダプタを認識したかを確認する</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<p><span class="mini-section">それでも直らないとき</span></p>
+<ul>
+<li><code>modprobe -r</code> が <code>in use</code> で失敗する: 再起動で同じ効果が得られる</li>
+<li><code>bluetoothctl list</code> は出るが使えない: <code>rfkill list bluetooth</code> で <code>Soft blocked: yes</code> なら <code>sudo rfkill unblock bluetooth</code> で遮断を外す</li>
+<li>再起動しても <code>failed with error</code> が出続ける: 不調になる直前にカーネルを更新していれば，GRUB の <code>Advanced options for Ubuntu</code> から1つ前のカーネルで起動し，戻るなら原因はカーネル側の変更</li>
+</ul>
+<p>不調が起きた起動と，正常だった起動のカーネルログを比べると，どこで初期化が止まったかを確認できます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">journalctl</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--list-boots</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">tail</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-5</span></span>
+<span id="cb6-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> journalctl <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-k</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-b</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-1</span> <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">grep</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-iE</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">'bluetooth|hci|BCM2E7C|serial'</span>   <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 1つ前の起動</span></span></code></pre></div></div>
+</section>
+<section id="appendix-uartシリアル通信" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-uartシリアル通信">Appendix: UART（シリアル通信）</h2>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title">UART</span></p>
+<ul>
+<li>UART（Universal Asynchronous Receiver/Transmitter）は，データを1ビットずつ順番に送るシリアル通信の回路</li>
+<li>送信（TX）と受信（RX）の2本の線で双方向にやり取りし，送り手と受け手でクロック線を共有しない（非同期）</li>
+<li>1秒あたりに送るビット数（ボーレート）を両端であらかじめ揃えておくことで，受け手がビットの区切りを判断する</li>
+</ul>
+</div>
+<div id="fig-uart-wiring" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-uart-wiring-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/uart-wiring.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="図&nbsp;1: UART の配線：TX と RX を交差させてつなぎ，クロック線は持たない．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/figures/uart-wiring.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-uart-wiring-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;1: UART の配線：TX と RX を交差させてつなぎ，クロック線は持たない．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;1 のように，一方の TX（送信）を相手の RX（受信）へ交差させてつなぎ，GND で電位の基準を揃えます． タイミングを知らせるクロック線が無いので，両端は同じボーレートで動くことを前提に通信します．</p>
+<p><span class="mini-section">1文字の送り方</span></p>
+<div id="fig-uart-frame" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-uart-frame-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/uart-frame.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="図&nbsp;2: 1文字分の信号：スタートビット，8ビットのデータ，ストップビットの順に送る．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/figures/uart-frame.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-uart-frame-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;2: 1文字分の信号：スタートビット，8ビットのデータ，ストップビットの順に送る．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;2 は文字「A」（0x41）を送るときの線の電圧の変化です． 線は何も送っていないとき <code>1</code> のまま待機します．</p>
+<ol type="1">
+<li><strong>スタートビット</strong>: <code>0</code> を1ビット送り，「これからデータが来る」ことを知らせる</li>
+<li><strong>データビット</strong>: 通常8ビットを下位ビットから順に送る</li>
+<li><strong>ストップビット</strong>: <code>1</code> を送って1文字の終わりを示し，待機状態に戻る</li>
+</ol>
+<p>クロック線がないので，受け手はスタートビットの立ち下がりを合図に，ボーレートから計算した間隔でビットを読み取ります． 両端のボーレートがずれると，ビットの区切りを読み違えて文字化けします．</p>
+<p><span class="mini-section">USB（Universal Serial Bus）との機器のつなぎ方の違い</span></p>
+<div id="fig-uart-vs-usb" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-uart-vs-usb-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/uart-vs-usb.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="図&nbsp;3: UART と USB の違い：UART は接続先を ACPI 表などで知らされ，USB は挿すと自動で見つかる．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/figures/uart-vs-usb.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-uart-vs-usb-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;3: UART と USB の違い：UART は接続先を ACPI 表などで知らされ，USB は挿すと自動で見つかる．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;3 のとおり，最も大きな違いは「つながった機器をどう見つけるか」です． MBP 13,1 の Bluetooth が ACPI 表に頼っているのはこのためです．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>UART</th>
+<th>USB</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>つながった機器の検出</td>
+<td>仕組みがない．接続先は別の手段（ACPI 表など）で知らされる</td>
+<td>挿すとホストが自動で列挙する</td>
+</tr>
+<tr class="even">
+<td>機器の識別</td>
+<td>なし</td>
+<td>ベンダー ID・プロダクト ID</td>
+</tr>
+<tr class="odd">
+<td>通信の取り決め</td>
+<td>ボーレートなどを両端で事前に合わせる</td>
+<td>規格がまとめて決める</td>
+</tr>
+<tr class="even">
+<td>主な用途</td>
+<td>基板上のチップ同士の接続，組み込み機器のデバッグ端子</td>
+<td>周辺機器の接続</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">USB 3.0 とのデータの送り方の違い</span></p>
+<p>USB もデータを1ビットずつ順に送るシリアル通信ですが，データの包み方と，1バイトを線に乗せる方法が UART と異なります． ここでは USB 3.0（SuperSpeed，5 Gbps）で，文字「AB」（0x41, 0x42）の2バイトを送る場合を比べます．</p>
+<div id="fig-uart-usb-framing" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-uart-usb-framing-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/uart-usb-framing.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="図&nbsp;4: 2文字の包み方：UART は文字ごとに区切り，USB 3.0 はヘッダとペイロードのパケットにまとめる．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/figures/uart-usb-framing.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-uart-usb-framing-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;4: 2文字の包み方：UART は文字ごとに区切り，USB 3.0 はヘッダとペイロードのパケットにまとめる．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;4 のように，UART は1文字ごとにスタートビットとストップビットで挟みます． 受け手は文字ごとにスタートビットでタイミングを合わせ直すので，「A」と「B」の間はどれだけ空いても構いません．</p>
+<p>USB 3.0 は文字単位では区切らず，データをパケットにまとめて送ります． データのパケットは，宛先などを書いた<strong>ヘッダ（DPH）</strong>と，データ本体の<strong>ペイロード（DPP）</strong>を続けて送る形です．</p>
+<ul>
+<li><strong>開始・終了</strong>: データには現れない特別な記号を4つ並べ，パケットの始まりと終わりを示す</li>
+<li><strong>ヘッダ</strong>: 宛先の機器・エンドポイント・データの長さなど</li>
+<li><strong>CRC-16 / CRC-32</strong>: ヘッダとデータがそれぞれ壊れていないかを確かめる誤り検出の符号</li>
+<li><strong>LCW（Link Control Word）</strong>: リンク層での送り直しなどの管理に使う</li>
+<li><strong>データ</strong>: 「A」「B」の2バイトをそのまま続けて並べる．バイトの間にスタートやストップのビットは入らない</li>
+</ul>
+<p>受け手は受け取ると ACK のパケットを返し，CRC が合わなければ送り直しになります． 2バイトだけ送ると，UART の 20 ビットに対して USB 3.0 はデータのパケットだけで 34 記号 ＝ 340 ビットを使います． ただし，ペイロードには1パケットで最大 1024 バイトまで詰められるので，まとめて送るほど効率が上がります．</p>
+<div id="fig-uart-vs-8b10b" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-uart-vs-8b10b-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/uart-vs-8b10b.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="図&nbsp;5: 1バイトの線への乗せ方：UART は前後にビットを足すだけ，USB 3.0 はかき混ぜてから 10 ビットの記号に置き換える．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/figures/uart-vs-8b10b.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-uart-vs-8b10b-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+図&nbsp;5: 1バイトの線への乗せ方：UART は前後にビットを足すだけ，USB 3.0 はかき混ぜてから 10 ビットの記号に置き換える．
+</figcaption>
+</figure>
+</div>
+<p>図&nbsp;5 は，1バイトを線に乗せるまでの処理を比べたものです．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>UART</th>
+<th>USB 3.0</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1バイトの表し方</td>
+<td>8ビットのまま，前後にスタート・ストップを1ビットずつ足す</td>
+<td>スクランブルでかき混ぜてから，<strong>8b/10b 符号化</strong>で10ビットの記号に置き換える</td>
+</tr>
+<tr class="even">
+<td>線</td>
+<td>TX 1本（GND との電圧差で読む）</td>
+<td>送信用 SSTX± と受信用 SSRX± の差動ペア（2本の差で読む）．送受信を同時にできる</td>
+</tr>
+<tr class="odd">
+<td>受け手のタイミング合わせ</td>
+<td>文字ごとにスタートビットの立ち下がりで合わせ直す</td>
+<td>8b/10b が保証する頻繁な電圧の変化から，受け手がクロックを取り出し続ける</td>
+</tr>
+<tr class="even">
+<td>誤り対策</td>
+<td>なし（あってもパリティ程度）</td>
+<td>CRC と送り直し</td>
+</tr>
+<tr class="odd">
+<td>「AB」に使うビット数</td>
+<td>20 ビット</td>
+<td>データのパケットだけで 340 ビット（ACK などは別）</td>
+</tr>
+</tbody>
+</table>
+<p>UART は1文字ごとに合わせ直すので，その間にタイミングがずれなければ十分です． USB 3.0 は区切りなく長いパケットを 5 Gbps で送るため，途中で電圧の変化が途切れると受け手がクロックを見失います． そこで 8b/10b 符号化で，0 や 1 が6個以上続かないように8ビットを10ビットの記号に置き換え，一定の間隔で必ず電圧が変化するようにしています． 置き換えで 2 ビット増える分，実際に運べるデータは 5 Gbps の8割（4 Gbps）になります．</p>
+<p>なお，USB 3.0 のコネクタには USB 2.0 用の D+ / D− の線も残っていて，USB 2.0 の機器とはそちらで通信します．</p>
+<p><span class="mini-section">Linux での見え方</span></p>
+<ul>
+<li>一般的なシリアルポートは <code>/dev/ttyS0</code> のようなデバイスファイルとして現れ，アプリがそこへ読み書きする</li>
+<li>基板上の Bluetooth チップのように，相手が決まっているシリアルポートは <strong>serdev</strong> という仕組みでカーネル内のドライバ（MBP 13,1 では <code>hci_uart</code>）に直接結び付けられ，<code>/dev/ttyS*</code> としては使われない</li>
+<li>MBP 13,1 の UART コントローラ（<code>dw-apb-uart</code>）は，issue #29 では 3000000（3 Mbps）のボーレートで動いていると報告されている</li>
+</ul>
+<div id="exm-" class="custom_problem theorem example">
+<p><span class="theorem-title"><strong>Exmaple 1</strong></span> <span class="def-title">MBP 13,1 の Bluetooth が UART につながっていることを確かめる</span></p>
+<p>まず，OS が認識している Bluetooth アダプタを一覧します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ls</span> /sys/class/bluetooth/</span></code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb8-1">hci0</span></code></pre></div></div>
+<p>アダプタ <code>hci0</code> が接続されているBluetoothアダプタとなります．Bluetoothコントローラごとに１つアサインされます． 一般的なPCやノートPCでは，基本的に1つです．</p>
+<p><code>/sys/class/bluetooth/hci0/device</code> は，<code>hci0</code> の実体となる機器へのシンボリックリンクです． リンク先をたどると，物理的な接続経路・バスの種類・使用中のドライバがわかります．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">d</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> /sys/class/bluetooth/hci0/device<span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span></span>
+<span id="cb9-2"></span>
+<span id="cb9-3"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">echo</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>                                  <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 物理的な接続経路</span></span>
+<span id="cb9-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">basename</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">/subsystem"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>   <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># バスの種類</span></span>
+<span id="cb9-5"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">basename</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">/driver"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>      <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 使用中のドライバ</span></span></code></pre></div></div>
+<p>このときの出力は</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb10-1">/sys/devices/pci0000:00/0000:00:1e.0/dw-apb-uart.2/dw-apb-uart.2:0/dw-apb-uart.2:0.0/serial0/serial0-0</span>
+<span id="cb10-2">serial</span>
+<span id="cb10-3">hci_uart_bcm</span></code></pre></div></div>
+<p>経路に UART コントローラ <code>dw-apb-uart.2</code> が含まれ，その先の <code>serial0/serial0-0</code> が Bluetooth チップです． バスは serdev の <code>serial</code>，ドライバは <code>hci_bcm</code> の serdev 用の名前である <code>hci_uart_bcm</code> です． PCI につながった UART コントローラの先に，Bluetooth チップが serdev の機器として結び付けられていることがわかります．</p>
+</div>
+<hr>
+<div id="exm-" class="custom_problem theorem example">
+<p><span class="theorem-title"><strong>Exmaple 2</strong></span> <span class="def-title">デスクトップ PC の Bluetooth が USB につながっていることを確かめる</span></p>
+<p>比較のため，USB 接続の Bluetooth アダプタを積んだ筆者のデスクトップ PC で同じコマンドを実行します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ls</span> /sys/class/bluetooth/</span></code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb12-1">hci0</span></code></pre></div></div>
+<p>こちらもアダプタは <code>hci0</code> です．リンク先をたどります．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">d</span><span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> /sys/class/bluetooth/hci0/device<span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span></span>
+<span id="cb13-2"></span>
+<span id="cb13-3"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">echo</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>                                  <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 物理的な接続経路</span></span>
+<span id="cb13-4"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">basename</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">/subsystem"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>   <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># バスの種類</span></span>
+<span id="cb13-5"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">basename</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">readlink</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-f</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$d</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">/driver"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span>      <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 使用中のドライバ</span></span></code></pre></div></div>
+<p>このときの出力は</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" style="background: #f1f3f5;"><pre class="sourceCode default code-with-copy"><code class="sourceCode default"><span id="cb14-1">/sys/devices/pci0000:00/XXXX:XX:XX.X/XXXX:XX:XX.X/XXXX:XX:XX.X/XXXX:XX:XX.X/usbX/X-X/X-X:1.0</span>
+<span id="cb14-2">usb</span>
+<span id="cb14-3">btusb</span></code></pre></div></div>
+<p>経路に <code>usbX/X-X</code> が含まれ，バスは <code>usb</code>，ドライバは <code>btusb</code> です． PCI につながった USB コントローラの先に，Bluetooth アダプタが USB 機器としてぶら下がっています．</p>
+</div>
+<hr>
+</section>
+<section id="用語集" class="level2">
+<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
+<div class="glossary-container">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb15-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span></span>
+<span id="cb15-2"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> hci_uart / hci_bcm</span></span>
+<span id="cb15-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-4">      UART につながった Bluetooth チップを動かす Linux のドライバ．`hci_uart` が UART 越しに HCI（ホストとチップの間の Bluetooth 標準の命令形式）をやり取りし，`hci_bcm` はその中の Broadcom 製チップ向けの部分で，チップの初期化や電源操作を受け持つ．USB 接続のチップを動かす `btusb` に相当する．</span>
+<span id="cb15-5"></span>
+<span id="cb15-6"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> BCM2E7C</span></span>
+<span id="cb15-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-8">      MBP 13,1 の Bluetooth チップに，ファームウェアの ACPI 表で付けられている識別名．Linux では `/sys/bus/acpi/devices/BCM2E7C:00` として見え，`hci_bcm` はこの名前を手がかりにチップを見つける．カーネルログで `BCM2E7C:00` を探すと，Bluetooth ドライバの初期化結果を確かめられる．</span>
+<span id="cb15-9"></span>
+<span id="cb15-10"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> ACPI (Advanced Configuration and Power Interface)</span></span>
+<span id="cb15-11"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-12">      ファームウェアが OS に，本体に載っている機器の一覧と電源操作の方法を伝えるための規格．USB のように自動で見つからない基板上の機器は，ACPI 表に書かれた情報をもとに OS がドライバを結び付ける．Mac は Bluetooth チップの電源操作を `BTPU`（電源オン）・`BTPD`（電源オフ）などの独自 ACPI メソッドで公開している．</span>
+<span id="cb15-13"></span>
+<span id="cb15-14"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> serdev (Serial Device Bus)</span></span>
+<span id="cb15-15"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-16">      シリアルポートの先に決まった機器がつながっている場合に，そのポートをカーネル内のドライバへ直接結び付ける Linux の仕組み．基板上の Bluetooth チップなどに使われ，結び付けられたポートは `/dev/ttyS*` としてアプリからは使われない．以前はユーザー空間から `btattach` などでポートとドライバを手動でつないでいた．</span>
+<span id="cb15-17"></span>
+<span id="cb15-18"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> rfkill</span></span>
+<span id="cb15-19"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-20">      Wi-Fi や Bluetooth などの無線を OS から遮断・解除する Linux の仕組みと，その操作コマンド．`rfkill list` で遮断状態を表示し，`Soft blocked: yes` はソフトウェア（設定画面など）による遮断，`Hard blocked: yes` は物理スイッチなどによる遮断を表す．`sudo rfkill unblock bluetooth` でソフトウェアの遮断を外せる．</span>
+<span id="cb15-21"></span>
+<span id="cb15-22"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> modprobe -r</span></span>
+<span id="cb15-23"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-24">      読み込まれているカーネルモジュールを取り外すコマンド．`-r` を付けずに実行すると読み込み直すので，`modprobe -r hci_uart` のあと `modprobe hci_uart` とすれば，再起動せずにドライバの初期化をやり直せる．モジュールが使用中だと `in use` で失敗する．</span>
+<span id="cb15-25"></span>
+<span id="cb15-26"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> ボーレート (baud rate)</span></span>
+<span id="cb15-27"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-28">      シリアル通信で1秒あたりに送る信号の数．UART では1信号が1ビットなので，ほぼ bps と同じ意味になる．クロック線を持たない UART では，送り手と受け手のボーレートを事前に揃えておかないとビットの区切りを読み違える．</span>
+<span id="cb15-29"></span>
+<span id="cb15-30"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> 8b/10b 符号化 (8b/10b encoding)</span></span>
+<span id="cb15-31"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-32">      8ビットのデータを，決められた表に従って10ビットの記号に置き換える符号化の方式．0 や 1 が6個以上続かず，0 と 1 の数がほぼ釣り合う記号だけを使うので，受け手は頻繁に起きる電圧の変化からクロックを取り出せる．データには使わない特別な記号もあり，パケットの開始・終了などの目印に使う．USB 3.0（5 Gbps）・PCI Express 2.0 以前・SATA などで使われ，2ビット増える分，実際に運べるデータは8割になる．</span>
+<span id="cb15-33"></span>
+<span id="cb15-34"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> スクランブル (scrambling)</span></span>
+<span id="cb15-35"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb15-36">      送るデータを擬似乱数の列と XOR してかき混ぜる処理．同じ値が続くデータでも信号のパターンが偏らなくなり，電磁ノイズが特定の周波数に集中するのを防ぐ．受け手は同じ擬似乱数の列と XOR し直して元のデータに戻す．USB 3.0 では 8b/10b 符号化の前に行う．</span></code></pre></div></div>
+</div>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://github.com/Dunedan/mbp-2016-linux">Dunedan/mbp-2016-linux（State of Linux on the MacBook Pro 2016 &amp; 2017）</a></li>
+<li><a href="https://github.com/Dunedan/mbp-2016-linux/issues/29">Dunedan/mbp-2016-linux issue #29: Bluetooth Problem</a></li>
+<li><a href="../../posts/2026-12-16-mbp-with-ubuntu/index.html">Troubleshooting Ubuntu on a 2016 MacBook Pro</a></li>
+</ul>
+
+
+</section>
+
+ ]]></description>
+  <category>Ubuntu</category>
+  <category>network</category>
+  <category>環境構築</category>
+  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-05-bluetooth-troubleshooting/</guid>
+  <pubDate>Sat, 05 Dec 2026 00:00:00 GMT</pubDate>
 </item>
 <item>
   <title>x-terminal-emulator とは？</title>
@@ -5944,1822 +8058,6 @@ font-style: inherit;">|</span></span>
   <category>shell</category>
   <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-23-tr-command/</guid>
   <pubDate>Mon, 23 Nov 2026 00:00:00 GMT</pubDate>
-</item>
-<item>
-  <title>GNOME 拡張機能の管理メモ</title>
-  <dc:creator>Ryo Nakagami</dc:creator>
-  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/</link>
-  <description><![CDATA[ 
-
-
-
-
-
-
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>TL;DRs
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li><code>gnome-extensions</code> は，GNOME Shell 拡張機能をターミナルから操作するための公式 CLI</li>
-<li>拡張機能のインストール先は<strong>ユーザー領域</strong>と<strong>システム領域</strong>の2つ
-<ul>
-<li><strong>ユーザー領域</strong>: <code>~/.local/share/gnome-shell/extensions/</code></li>
-<li><strong>システム領域</strong>: <code>/usr/share/gnome-shell/extensions/</code></li>
-</ul></li>
-<li><code>uninstall</code> できるのはユーザー領域だけ</li>
-<li><code>install</code> / <code>uninstall</code> は「ファイルの配置」，<code>enable</code> / <code>disable</code> は「GSettings の書き換え」．install した直後は再ログインしないと有効化できない</li>
-<li>拡張機能が動かないときは <code>journalctl -b /usr/bin/gnome-shell</code> で GNOME Shell のログを見る</li>
-<li>別のマシンへ移すときは，「入れる拡張」「有効にする拡張」「各拡張の設定値」の3つを書き出して復元する</li>
-</ul>
-</div>
-</div>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/article-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="この記事の構成"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/article-flow.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="この記事の構成"></a></p>
-</figure>
-</div>
-<figcaption>この記事の構成</figcaption>
-</figure>
-</div>
-<section id="gnome-extensions-とは" class="level2">
-<h2 class="anchored" data-anchor-id="gnome-extensions-とは"><code>gnome-extensions</code> とは？</h2>
-<div id="def-gnome-extensions" class="custom_problem blog-custom-border theorem definition">
-<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title"><code>gnome-extensions</code></span></p>
-<ul>
-<li>GNOME Shell 拡張機能を操作するための公式 CLI</li>
-<li>GNOME Shell に同梱されている</li>
-<li>「拡張機能」アプリや Extension Manager が GUI で行う操作を，ターミナルから実行できる</li>
-</ul>
-</div>
-<ul>
-<li><code>git</code> と同じく，<code>gnome-extensions COMMAND [ARGS…]</code> の形でサブコマンドを指定して使います</li>
-<li>使えるサブコマンドを確認するには <code>--help</code></li>
-<li>個々のサブコマンドのオプションを確認するには <code>help COMMAND</code> を実行します</li>
-</ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--help</span>          <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># サブコマンド一覧</span></span>
-<span id="cb1-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> help enable     <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 個別のヘルプ</span></span>
-<span id="cb1-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> version         <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># バージョン（GNOME Shell のバージョンと一致する）</span></span></code></pre></div></div>
-<p><code>help enable</code> を実行すると，次のように書式とオプションが表示されます．</p>
-<pre class="text"><code>Usage:
-  gnome-extensions enable [OPTION…] UUID
-
-Enable an extension
-
-Application Options:
-  -q, --quiet     Do not print error messages</code></pre>
-<p><span class="mini-section">主なサブコマンド</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 45%">
-<col style="width: 55%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>サブコマンド</th>
-<th>内容</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>list</code></td>
-<td>インストール済みの拡張機能の UUID を一覧表示</td>
-</tr>
-<tr class="even">
-<td><code>info UUID</code> / <code>show UUID</code></td>
-<td>詳細（パス，状態，バージョンなど）を表示</td>
-</tr>
-<tr class="odd">
-<td><code>enable UUID</code> / <code>disable UUID</code></td>
-<td>有効化 / 無効化</td>
-</tr>
-<tr class="even">
-<td><code>install ZIP</code></td>
-<td>zip をユーザー領域に展開</td>
-</tr>
-<tr class="odd">
-<td><code>uninstall UUID</code></td>
-<td>ユーザー領域から削除</td>
-</tr>
-<tr class="even">
-<td><code>prefs UUID</code></td>
-<td>設定画面を開く</td>
-</tr>
-<tr class="odd">
-<td><code>pack DIR</code></td>
-<td>ソースフォルダから配布用の zip を作成</td>
-</tr>
-</tbody>
-</table>
-<section id="uuid拡張機能の-id" class="level3">
-<h3 class="anchored" data-anchor-id="uuid拡張機能の-id">UUID：拡張機能の ID</h3>
-<p>表のサブコマンドの多くは，引数に拡張機能の <strong>UUID</strong> を取ります．</p>
-<div id="def-extension-uuid" class="custom_problem blog-custom-border theorem definition">
-<p><span class="theorem-title"><strong>Definition 2</strong></span> <span class="def-title">UUID（拡張機能の ID）</span></p>
-<ul>
-<li>拡張機能を一意に識別する文字列を UUID と呼ぶ</li>
-<li><code>名前@作者ドメイン</code> の形式をとる（例: <code>tiling-assistant@ubuntu.com</code>）</li>
-<li>拡張機能のフォルダ名，および <code>metadata.json</code> の <code>uuid</code> と一致する</li>
-</ul>
-</div>
-<ul>
-<li>一般的な UUID（<code>550e8400-e29b-41d4-a716-446655440000</code> のような 128 bit の識別子）とは別物</li>
-<li><code>@</code> の後ろは実在するドメインとは限らず，<code>tiling-assistant@leleat-on-github</code> のように作者名を入れただけのものもあり</li>
-<li>名前が同じ拡張機能でも，<code>@</code> の後ろが違えば別の拡張機能として扱われます．</li>
-</ul>
-<p><span class="mini-section">UUID の確認方法</span></p>
-<p>UUID は次の3か所で確認でき，どれも同じ値になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 1. gnome-extensions list の出力</span></span>
-<span id="cb3-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list</span>
-<span id="cb3-3"></span>
-<span id="cb3-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 2. インストール先のフォルダ名</span></span>
-<span id="cb3-5"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">ls</span> ~/.local/share/gnome-shell/extensions/ /usr/share/gnome-shell/extensions/</span>
-<span id="cb3-6"></span>
-<span id="cb3-7"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 3. metadata.json の uuid</span></span>
-<span id="cb3-8"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">grep</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'"uuid"'</span> /usr/share/gnome-shell/extensions/<span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">*</span>/metadata.json</span></code></pre></div></div>
-<pre class="text"><code>ding@rastersoft.com
-ubuntu-appindicators@ubuntu.com
-ubuntu-dock@ubuntu.com
-apps-menu@gnome-shell-extensions.gcampax.github.com
-...</code></pre>
-<p><span class="mini-section"><code>info</code> / <code>show</code> を用いた場合の例</span></p>
-<p>UUID が分かれば，<code>gnome-extensions info UUID</code> でその拡張機能の詳細を表示できます（<code>show</code> は <code>info</code> の別名で，出力は同じ）． Ubuntu 標準の Tiling Assistant で実行すると，次のようになります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> info tiling-assistant@ubuntu.com</span></code></pre></div></div>
-<pre class="text"><code>tiling-assistant@ubuntu.com
-  Name: Ubuntu Tiling Assistant
-  Description: Expand GNOME's 2 column tiling and add a Windows-snap-assist-inspired popup...
-  Path: /usr/share/gnome-shell/extensions/tiling-assistant@ubuntu.com
-  URL: https://launchpad.net/ubuntu/+source/gnome-shell-extension-tiling-assistant
-  Version: 46
-  Enabled: Yes
-  State: ACTIVE</code></pre>
-<p>各項目の意味は次のとおりです．<code>Name</code> から <code>Version</code> までは <code>metadata.json</code> の値をそのまま表示しています．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 35%">
-<col style="width: 40%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>項目</th>
-<th>出どころ</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>Name</code></td>
-<td><code>metadata.json</code> の <code>name</code></td>
-<td>表示名</td>
-</tr>
-<tr class="even">
-<td><code>Description</code></td>
-<td><code>metadata.json</code> の <code>description</code></td>
-<td>説明文</td>
-</tr>
-<tr class="odd">
-<td><code>Path</code></td>
-<td>インストール先</td>
-<td>実体のフォルダ．<code>/usr/share/...</code> ならシステム領域，<code>~/.local/share/...</code> ならユーザー領域</td>
-</tr>
-<tr class="even">
-<td><code>URL</code></td>
-<td><code>metadata.json</code> の <code>url</code></td>
-<td>配布元・ソースコードの URL</td>
-</tr>
-<tr class="odd">
-<td><code>Version</code></td>
-<td><code>metadata.json</code> の <code>version</code></td>
-<td>拡張機能自身の版数（GNOME のバージョンではない）</td>
-</tr>
-<tr class="even">
-<td><code>Enabled</code></td>
-<td>GSettings の <code>enabled-extensions</code></td>
-<td>有効化の設定が入っているか</td>
-</tr>
-<tr class="odd">
-<td><code>State</code></td>
-<td>gnome-shell の実行状態</td>
-<td>実際に動いているか</td>
-</tr>
-</tbody>
-</table>
-<p><code>Enabled</code> は「設定」，<code>State</code> は「実際の状態」を表します． <code>Enabled: Yes</code> なのに <code>State</code> が <code>ACTIVE</code> でなければ，有効化しようとして失敗しているということになります．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th><code>State</code></th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>ACTIVE</code></td>
-<td>有効化されて動作している</td>
-</tr>
-<tr class="even">
-<td><code>INACTIVE</code></td>
-<td>一度有効化された後，無効化されている</td>
-</tr>
-<tr class="odd">
-<td><code>INITIALIZED</code></td>
-<td>読み込まれたが，一度も有効化されていない</td>
-</tr>
-<tr class="even">
-<td><code>ERROR</code></td>
-<td>読み込みや有効化に失敗した．原因は gnome-shell のログで確認する</td>
-</tr>
-<tr class="odd">
-<td><code>OUT OF DATE</code></td>
-<td><code>metadata.json</code> の <code>shell-version</code> が現在の GNOME Shell に対応していない</td>
-</tr>
-</tbody>
-</table>
-</section>
-<section id="インストール先ユーザー領域とシステム領域" class="level3">
-<h3 class="anchored" data-anchor-id="インストール先ユーザー領域とシステム領域">インストール先：ユーザー領域とシステム領域</h3>
-<p>拡張機能のインストール先は2か所あります． <code>~/.local/share/gnome-shell/extensions/</code> がユーザー領域，<code>/usr/share/gnome-shell/extensions/</code> がシステム領域です．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 33%">
-<col style="width: 33%">
-<col style="width: 33%">
-</colgroup>
-<thead>
-<tr class="header">
-<th></th>
-<th>ユーザー領域</th>
-<th>システム領域</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>パス</td>
-<td><code>~/.local/share/gnome-shell/extensions/</code></td>
-<td><code>/usr/share/gnome-shell/extensions/</code></td>
-</tr>
-<tr class="even">
-<td>入れ方</td>
-<td>extensions.gnome.org，<code>gnome-extensions install</code></td>
-<td>apt（OS のパッケージ）</td>
-</tr>
-<tr class="odd">
-<td>権限</td>
-<td>自分だけ・<code>sudo</code> 不要</td>
-<td>全ユーザー共通・root が管理</td>
-</tr>
-<tr class="even">
-<td>CLI で <code>uninstall</code></td>
-<td>できる</td>
-<td>できない（<code>apt remove</code> で削除）</td>
-</tr>
-<tr class="odd">
-<td>同じ UUID が両方にある場合</td>
-<td>こちらが優先</td>
-<td>読み込まれない</td>
-</tr>
-</tbody>
-</table>
-<p>どちらの領域も，中身は <code>UUID/</code> という名前のディレクトリで，そこに <code>metadata.json</code>，<code>extension.js</code>，<code>schemas/</code> などが入っています．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">ls</span> ~/.local/share/gnome-shell/extensions/</span>
-<span id="cb7-2"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">ls</span> /usr/share/gnome-shell/extensions/</span>
-<span id="cb7-3"></span>
-<span id="cb7-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># システム領域の拡張がどの apt パッケージのものか調べる</span></span>
-<span id="cb7-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">dpkg</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-S</span> /usr/share/gnome-shell/extensions/tiling-assistant@ubuntu.com</span></code></pre></div></div>
-<div class="callout callout-style-default callout-important callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">重要</span>注意点
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li>「同じ UUID なら」ユーザー領域が優先されますが，<strong>UUID が異なる同等の拡張</strong> は，両方とも読み込まれる</li>
-<li>その結果，同じ機能を持つ拡張が2つ動いて衝突するリスクがある</li>
-</ul>
-</div>
-</div>
-</section>
-</section>
-<section id="gnome-extensions-list" class="level2">
-<h2 class="anchored" data-anchor-id="gnome-extensions-list"><code>gnome-extensions list</code></h2>
-<p>インストール済みの拡張機能の UUID を表示します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list               <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># すべて</span></span>
-<span id="cb8-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--enabled</span>     <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 有効なものだけ</span></span>
-<span id="cb8-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--disabled</span>    <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 無効なものだけ</span></span>
-<span id="cb8-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--user</span>        <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ユーザー領域のものだけ</span></span>
-<span id="cb8-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--system</span>      <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># システム領域のものだけ</span></span>
-<span id="cb8-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span>            <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 詳細付き（Path や State も表示）</span></span></code></pre></div></div>
-</section>
-<section id="install-enable-disable-uninstall" class="level2">
-<h2 class="anchored" data-anchor-id="install-enable-disable-uninstall">install / enable / disable / uninstall</h2>
-<p><span class="mini-section">全体像：どのコマンドが何を書き換えるか</span></p>
-<p>拡張機能の管理には，<code>gnome-extensions</code> コマンド，GSettings，インストール先のフォルダ，gnome-shell 本体の4つが関わります． コマンドごとに，書き換える場所が異なります．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/extension-architecture.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="gnome-extensions の各コマンドと，GSettings・インストール先・gnome-shell の関係"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/extension-architecture.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="gnome-extensions の各コマンドと，GSettings・インストール先・gnome-shell の関係"></a></p>
-</figure>
-</div>
-<figcaption>gnome-extensions の各コマンドと，GSettings・インストール先・gnome-shell の関係</figcaption>
-</figure>
-</div>
-<ul>
-<li><code>install</code>: zip をユーザー領域に展開するだけ．gnome-shell には何も伝えない</li>
-<li><code>enable</code> / <code>disable</code>: GSettings の <code>enabled-extensions</code> を書き換える．gnome-shell はこの値の変化を受けて，拡張を読み込む・止める</li>
-<li><code>list</code> / <code>info</code> / <code>uninstall</code>: D-Bus で実行中の gnome-shell に問い合わせる・依頼する．<code>uninstall</code> では gnome-shell がユーザー領域のフォルダを削除する</li>
-<li>apt で入れたシステム領域の拡張は，apt でしか追加・削除できない</li>
-</ul>
-<p><span class="mini-section">状態の移り変わり</span></p>
-<p>拡張機能は「未導入」「ファイル配置済み」「無効」「有効」の4つの状態を移り変わります． <code>install</code> した直後は，ファイルがあるだけで gnome-shell はまだその UUID を知りません． 再ログインして gnome-shell が UUID を認識してから，<code>enable</code> で有効にします．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/extension-lifecycle.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="拡張機能の状態と，状態を変えるコマンド"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/extension-lifecycle.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="拡張機能の状態と，状態を変えるコマンド"></a></p>
-</figure>
-</div>
-<figcaption>拡張機能の状態と，状態を変えるコマンド</figcaption>
-</figure>
-</div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># install: zip をユーザー領域に展開する（有効化はしない）</span></span>
-<span id="cb9-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> install foo@example.com.shell-extension.zip</span>
-<span id="cb9-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> install <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--force</span> foo@example.com.shell-extension.zip   <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 上書き更新</span></span>
-<span id="cb9-4"></span>
-<span id="cb9-5"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># enable: GSettings の enabled-extensions に UUID を追加する → gnome-shell が読み込む</span></span>
-<span id="cb9-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> enable foo@example.com</span>
-<span id="cb9-7"></span>
-<span id="cb9-8"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># disable: enabled-extensions から外す（ファイルは残る）</span></span>
-<span id="cb9-9"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> disable foo@example.com</span>
-<span id="cb9-10"></span>
-<span id="cb9-11"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># uninstall: ユーザー領域のフォルダを削除する（システム領域のものは不可）</span></span>
-<span id="cb9-12"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> uninstall foo@example.com</span></code></pre></div></div>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>Key Points
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ol type="1">
-<li><p><strong>install しただけでは動かない．</strong> Wayland では，新しい UUID を gnome-shell に認識させるために再ログインが必要（X11 では <code>Alt+F2</code> → <code>r</code> でも可）．</p></li>
-<li><p><strong>enable と disable は「設定」の変更．</strong> 実体は次の GSettings キーで，<code>gnome-extensions</code> はこれを書き換えている．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gsettings</span> get org.gnome.shell enabled-extensions</span>
-<span id="cb10-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gsettings</span> get org.gnome.shell disabled-extensions</span></code></pre></div></div></li>
-<li><p><strong>disable しても，読み込み済みの GObject 型は残る．</strong> GJS は一度登録した型をセッション中に解除できない．そのため，無効化と有効化を繰り返すと，<code>Type name ... is already registered</code> エラーが出ることがある．迷ったら再ログインする．</p></li>
-<li><p><strong>uninstall できるのはユーザー領域だけ．</strong> システム領域のものは <code>disable</code> で止めるか，<code>apt remove</code> で削除する．</p></li>
-</ol>
-</div>
-</div>
-</section>
-<section id="ログの見方journalctl" class="level2">
-<h2 class="anchored" data-anchor-id="ログの見方journalctl">ログの見方（journalctl）</h2>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>RULE
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li>拡張機能は GNOME Shell のプロセス内で動くため，拡張機能のエラーは gnome-shell のログとして journal に記録される</li>
-<li>journal に記録される経路と，<code>journalctl</code> で絞り込めるしくみは Appendix を参照</li>
-</ul>
-</div>
-</div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">journalctl</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-b</span> /usr/bin/gnome-shell <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">grep</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-i</span> tiling</span></code></pre></div></div>
-<table class="caption-top table">
-<thead>
-<tr class="header">
-<th>部分</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>journalctl</code></td>
-<td>systemd のログ（journal）を読むコマンド</td>
-</tr>
-<tr class="even">
-<td><code>-b</code></td>
-<td>今回の起動（boot）以降に絞る．<code>-b -1</code> で前回の起動</td>
-</tr>
-<tr class="odd">
-<td><code>/usr/bin/gnome-shell</code></td>
-<td>この実行ファイルが出したログだけに絞る</td>
-</tr>
-<tr class="even">
-<td><code>grep -i tiling</code></td>
-<td>大文字・小文字を区別せずに絞り込む</td>
-</tr>
-</tbody>
-</table>
-<div id="exm-" class="custom_problem theorem example">
-<p><span class="theorem-title"><strong>Exmaple 1</strong></span> <span class="def-title">よく使うオプション</span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb12-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">journalctl</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-b</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-f</span> /usr/bin/gnome-shell                   <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># リアルタイムで追う（tail -f 相当）</span></span>
-<span id="cb12-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">journalctl</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-b</span> /usr/bin/gnome-shell <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-p</span> warning           <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 警告以上だけ</span></span>
-<span id="cb12-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">journalctl</span> /usr/bin/gnome-shell <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--since</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"16:00"</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-o</span> cat  <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 時刻で絞り，本文だけ表示</span></span></code></pre></div></div>
-</div>
-<hr>
-<p><span class="mini-section">1行の読み方</span></p>
-<p>ログの1行は「時刻」「ホスト名」「プロセス名[PID]」「本文」の4つの部分からなります． エラーの場合は，本文の後ろにスタックトレース（エラーの発生箇所）が続きます．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/journal-line.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="gnome-shell のログ1行の構成"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/journal-line.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="gnome-shell のログ1行の構成"></a></p>
-</figure>
-</div>
-<figcaption>gnome-shell のログ1行の構成</figcaption>
-</figure>
-</div>
-<ul>
-<li>PID が変わっていれば，それは別の gnome-shell プロセス</li>
-<li>ログインし直すたび，またはログイン画面（GDM）用の Shell が起動するたびに，新しい PID になる</li>
-</ul>
-</section>
-<section id="他のデバイスに同じ拡張機能を設定する" class="level2">
-<h2 class="anchored" data-anchor-id="他のデバイスに同じ拡張機能を設定する">他のデバイスに同じ拡張機能を設定する</h2>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>再現に必要な情報
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li>どの拡張を入れるか</li>
-<li>どれを有効にするか</li>
-<li>各拡張の設定値</li>
-</ul>
-</div>
-</div>
-<p>移行元でこの3つをファイルに書き出し，移行先で順に復元します．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/ext-migration.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="移行元で書き出した3つのファイルを，移行先で対応するコマンドに渡して復元する"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/ext-migration.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="移行元で書き出した3つのファイルを，移行先で対応するコマンドに渡して復元する"></a></p>
-</figure>
-</div>
-<figcaption>移行元で書き出した3つのファイルを，移行先で対応するコマンドに渡して復元する</figcaption>
-</figure>
-</div>
-<p><span class="mini-section">(1) 移行元で書き出す</span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-shell</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--version</span>                                        <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># GNOME のバージョンを控える（拡張は対応バージョンに依存）</span></span>
-<span id="cb13-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--user</span>    <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> ext-user.txt               <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 自分で入れた拡張</span></span>
-<span id="cb13-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> list <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--enabled</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> ext-enabled.txt            <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 有効にしている拡張</span></span>
-<span id="cb13-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">dconf</span> dump /org/gnome/shell/extensions/ <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> ext-settings.ini   <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 各拡張の設定値</span></span></code></pre></div></div>
-<p><span class="mini-section">(2) 移行先で入れる</span></p>
-<ul>
-<li><strong>システム領域の拡張</strong>（<code>@ubuntu.com</code> など）: apt パッケージで入れる．パッケージ名は，移行元で <code>dpkg -S /usr/share/gnome-shell/extensions/&lt;UUID&gt;</code> を実行して確認する</li>
-<li><strong>ユーザー領域の拡張</strong>: 移行先の GNOME バージョンに合う zip を extensions.gnome.org から入手するのが確実．GNOME のバージョンが同じなら，移行元のフォルダを <code>gnome-extensions pack</code> で zip にするか，フォルダをそのままコピーしてもよい</li>
-</ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">gnome-extensions</span> install <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--force</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span>UUID<span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span>.shell-extension.zip</span></code></pre></div></div>
-<p><span class="mini-section">(3) 有効化と設定の復元</span></p>
-<p>install 後に一度再ログインしてから実行します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">xargs</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-n1</span> gnome-extensions enable <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> ext-enabled.txt</span>
-<span id="cb15-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">dconf</span> load /org/gnome/shell/extensions/ <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> ext-settings.ini</span></code></pre></div></div>
-<p>1行目は「どれを有効にするか」，2行目は「各拡張の設定値」を復元します．</p>
-</section>
-<section id="appendix-journal" class="level2">
-<h2 class="anchored" data-anchor-id="appendix-journal">Appendix：なぜ gnome-shell のログは journalctl で読めるのか</h2>
-<p>gnome-shell は，<code>/var/log/gnome-shell.log</code> のような専用のログファイルを持っていません． gnome-shell のログは systemd の <strong>journal</strong> に記録され，それを <code>journalctl</code> で読み出しています．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/journal-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="拡張機能のエラーが journal に記録され，journalctl で読み出されるまで"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/journal-flow.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="拡張機能のエラーが journal に記録され，journalctl で読み出されるまで"></a></p>
-</figure>
-</div>
-<figcaption>拡張機能のエラーが journal に記録され，journalctl で読み出されるまで</figcaption>
-</figure>
-</div>
-<p><span class="mini-section">書き込み側：ログが journal に記録されるまで</span></p>
-<div class="circle-numbered">
-<ol type="1">
-<li><strong>拡張機能の JS で例外が発生する．</strong><br> <div class="reveal_vspace" style="--vspace-height: 0.5em;"></div> 拡張機能は gnome-shell と同じプロセス内で動いているため，例外は gnome-shell（GJS）が捕まえ，エラー内容とスタックトレースを GLib のログ関数に渡す</li>
-<li><strong>gnome-shell が journal ソケットへ送る．</strong><br> <div class="reveal_vspace" style="--vspace-height: 0.5em;"></div> gnome-shell は systemd のユーザーサービス（<code>org.gnome.Shell@wayland.service</code>）として起動され，標準エラー出力が journal につながっている． GLib はこれを検出すると，ログを1行のテキストではなく <code>MESSAGE</code>（本文）や <code>PRIORITY</code>（重要度）などのフィールドの組として，journal ソケット（<code>/run/systemd/journal/socket</code>）へ送る</li>
-<li><strong>systemd-journald がメタデータを付ける．</strong><br> <div class="reveal_vspace" style="--vspace-height: 0.5em;"></div> 受け取った journald は，送り手の PID・実行ファイルのパス・起動 ID などを <code>_PID</code>，<code>_EXE</code>，<code>_BOOT_ID</code> といった <code>_</code> で始まるフィールドとして付け加える． これらは送り手が自己申告した値ではなく journald が調べて付けるので，送り手が偽ることはできない</li>
-<li><strong>ジャーナルファイルに追記される．</strong><br> <div class="reveal_vspace" style="--vspace-height: 0.5em;"></div> ジャーナルファイルは索引付きのバイナリ形式で，永続保存が有効なら <code>/var/log/journal/&lt;machine-id&gt;/</code>，無効なら再起動で消える <code>/run/log/journal/</code> に置かれる． ユーザーのプロセスのログは <code>user-1000.journal</code> のように UID ごとのファイルに分かれるため，自分のログは <code>sudo</code> なしで読める</li>
-</ol>
-</div>
-<p><span class="mini-section">読み出し側：journalctl が絞り込むしくみ</span></p>
-<div id="circle-numbered-1" class="circle-numbered">
-<style>#circle-numbered-1 > ol:nth-of-type(1) { counter-reset: circle-numbered 4; }
-#circle-numbered-1 > ol > li::before { color: #428CE6 }</style>
-<ol start="5" type="1">
-<li><p><strong>journalctl が条件で絞り込む．</strong> <code>journalctl</code> はジャーナルファイルを開き，指定した条件に合うエントリだけを取り出す． 各エントリは時刻・プライオリティ・送り手などをフィールドとして持っているので，テキストを検索しなくても次のような条件で直接絞り込める</p>
-<ul>
-<li><strong>起動</strong>: <code>-b</code> で今回の起動，<code>-b -1</code> で前回の起動</li>
-<li><strong>日時</strong>: <code>--since</code> / <code>--until</code>．<code>"2026-11-25 16:00"</code> のような日時のほか，<code>today</code>，<code>yesterday</code>，<code>-1h</code> のような相対指定も使える</li>
-<li><strong>プライオリティ</strong>: <code>-p warning</code> で warning 以上（emerg〜warning）．<code>-p err..warning</code> のように範囲でも指定できる</li>
-<li><strong>ファシリティ</strong>: <code>--facility=daemon</code> のように syslog の分類で絞る（<code>--facility=help</code> で一覧）．ただし gnome-shell が GLib 経由で送るログにはファシリティが付かないため，gnome-shell のログをこれで絞ると大半を取りこぼす</li>
-<li><strong>送り手</strong>: <code>/usr/bin/gnome-shell</code> のように実行ファイルのパスを渡すと，そのプログラムのログだけになる</li>
-</ul></li>
-<li><p><strong>表示用に整形する．</strong> 絞り込んだエントリを <code>-o</code> で指定した形式に整形して出力する． 既定の <code>-o short</code> が，ログの見方 の「1行の読み方」で見た「時刻 ホスト名 プロセス名[PID]: 本文」の形式</p></li>
-<li><p><strong>grep でさらに絞り込む．</strong> <code>grep -i tiling</code> は，整形済みのテキストをパイプで受け取って文字列で絞り込んでいるだけで，journalctl のフィールド条件とは別物</p></li>
-</ol>
-</div>
-<section id="syslogd-vs-rsyslogd-vs-journalctl" class="level3">
-<h3 class="anchored" data-anchor-id="syslogd-vs-rsyslogd-vs-journalctl"><code>syslogd</code> vs <code>rsyslogd</code> vs <code>journalctl</code></h3>
-<p><code>journalctl</code> が読むのは，systemd-journald が書いたジャーナルファイルだけです． rsyslogd が書いた <code>/var/log/syslog</code> などのテキストファイルは読みません． ただし Ubuntu では journald が受け取ったログを rsyslogd へ転送しているので，多くのログは「同じ内容が2か所に保存されている」状態になります．</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="figures/log-daemons.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="ログの入り口から閲覧まで：journald と rsyslogd はそれぞれ別のファイルに保存する"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/figures/log-daemons.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" style="width:100.0%" alt="ログの入り口から閲覧まで：journald と rsyslogd はそれぞれ別のファイルに保存する"></a></p>
-</figure>
-</div>
-<figcaption>ログの入り口から閲覧まで：journald と rsyslogd はそれぞれ別のファイルに保存する</figcaption>
-</figure>
-</div>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 18%">
-<col style="width: 52%">
-<col style="width: 30%">
-</colgroup>
-<thead>
-<tr class="header">
-<th></th>
-<th>役割</th>
-<th>保存先</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>syslogd</code></td>
-<td>昔からの syslog デーモン（収集＋保存）．今は syslog デーモン全般の総称としても使われる</td>
-<td><code>/var/log/messages</code> など（テキスト）</td>
-</tr>
-<tr class="even">
-<td><code>rsyslogd</code></td>
-<td><code>syslogd</code> の後継実装．互換を保ちつつ，柔軟なフィルタや他サーバへの転送に対応．Debian/Ubuntu の標準</td>
-<td><code>/var/log/syslog</code>，<code>/var/log/auth.log</code> など（テキスト）</td>
-</tr>
-<tr class="odd">
-<td><code>systemd-journald</code></td>
-<td>systemd の収集デーモン</td>
-<td>ジャーナルファイル（バイナリ）</td>
-</tr>
-<tr class="even">
-<td><code>journalctl</code></td>
-<td>ジャーナルファイルを読むだけのビューア．収集はしない</td>
-<td>—</td>
-</tr>
-</tbody>
-</table>
-</section>
-</section>
-<section id="用語集" class="level2">
-<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
-<div class="glossary-container">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb16-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span></span>
-<span id="cb16-2"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GNOME Shell</span></span>
-<span id="cb16-3"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-4">      GNOME デスクトップのユーザーインターフェース本体．トップバー，アクティビティ画面，ウィンドウ管理などを担う．Wayland セッションではコンポジタ（画面合成を行うディスプレイサーバー）も兼ねる．実行ファイルは `/usr/bin/gnome-shell`．</span>
-<span id="cb16-5"></span>
-<span id="cb16-6"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GNOME Shell 拡張機能</span></span>
-<span id="cb16-7"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-8">      GNOME Shell に読み込まれて，見た目や動作を変える JavaScript のプログラム．GNOME Shell と同じプロセス内で動くため，拡張機能のエラーは gnome-shell のログに記録される．</span>
-<span id="cb16-9"></span>
-<span id="cb16-10"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> extensions.gnome.org</span></span>
-<span id="cb16-11"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-12">      GNOME 公式の拡張機能配布サイト．ここから入れた拡張機能はユーザー領域にインストールされる．</span>
-<span id="cb16-13"></span>
-<span id="cb16-14"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GSettings</span></span>
-<span id="cb16-15"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-16">      GNOME のアプリケーション設定を読み書きする仕組みと，その CLI（`gsettings`）．キーの型はスキーマで定義され，実際の値はバックエンドの dconf に保存される．拡張機能の有効・無効は `org.gnome.shell` の `enabled-extensions` / `disabled-extensions` キーで管理される．</span>
-<span id="cb16-17"></span>
-<span id="cb16-18"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> dconf</span></span>
-<span id="cb16-19"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-20">      GSettings の保存先となるキー・バリュー型の設定データベース．</span>
-<span id="cb16-21">      `dconf dump` / `dconf load` で，指定したパス以下の設定をまとめて書き出し・復元できる．</span>
-<span id="cb16-22"></span>
-<span id="cb16-23"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GJS</span></span>
-<span id="cb16-24"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-25">      GNOME 向けの JavaScript 実行環境．GNOME Shell 本体と拡張機能は GJS の上で動いている．</span>
-<span id="cb16-26"></span>
-<span id="cb16-27"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GObject 型</span></span>
-<span id="cb16-28"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-29">      GNOME の基盤ライブラリ（GLib / GObject）の型システムに登録されるクラス．型名はプロセス内で一意である必要があり，一度登録した型はプロセスが終わるまで解除できない．同じ型名を2回登録しようとすると `Type name ... is already registered` エラーになる．</span>
-<span id="cb16-30"></span>
-<span id="cb16-31"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> Wayland / X11</span></span>
-<span id="cb16-32"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-33">      Linux デスクトップで画面表示と入力を扱うための仕組み（ディスプレイサーバーのプロトコル）．Wayland では GNOME Shell 自身がコンポジタなので，Shell を再起動するにはログアウトが必要．X11 では `Alt+F2` → `r` で Shell だけを再起動できる．</span>
-<span id="cb16-34"></span>
-<span id="cb16-35"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GDM (GNOME Display Manager)</span></span>
-<span id="cb16-36"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-37">      GNOME のログイン画面を提供するプログラム．ログイン画面の表示にも専用の GNOME Shell が起動するため，ユーザーのセッションとは別の PID の gnome-shell がログに現れる．</span>
-<span id="cb16-38"></span>
-<span id="cb16-39"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> D-Bus</span></span>
-<span id="cb16-40"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-41">      Linux デスクトップでプロセス同士が通信するための仕組み．`gnome-extensions` の `list` / `info` / `uninstall` は，D-Bus で実行中の gnome-shell に問い合わせ・依頼している．</span>
-<span id="cb16-42"></span>
-<span id="cb16-43"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> systemd ユーザーサービス</span></span>
-<span id="cb16-44"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-45">      ログインしたユーザーごとに起動される systemd（`user@1000.service` など）が管理するサービス．GNOME のセッションでは gnome-shell も `org.gnome.Shell@wayland.service` として起動され，その標準出力・標準エラー出力は journal につながっている．</span>
-<span id="cb16-46"></span>
-<span id="cb16-47"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> systemd-journald</span></span>
-<span id="cb16-48"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-49">      systemd のログ収集デーモン．`syslog()`，サービスの標準出力・標準エラー出力，journal ソケット，カーネルなどからログを受け取り，`_PID` や `_BOOT_ID` などのメタデータを付けてジャーナルファイルに保存する．</span>
-<span id="cb16-50"></span>
-<span id="cb16-51"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> ジャーナルファイル</span></span>
-<span id="cb16-52"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-53">      systemd-journald が書き込む，索引付きのバイナリ形式のログファイル．永続保存が有効なら `/var/log/journal/&lt;machine-id&gt;/`，無効なら `/run/log/journal/` に置かれる．テキストではないので `less` や `grep` では直接読めない．</span>
-<span id="cb16-54"></span>
-<span id="cb16-55"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> journalctl</span></span>
-<span id="cb16-56"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-57">      ジャーナルファイルを読むためのコマンド．収集はしない．起動（`-b`），日時（`--since` / `--until`），プライオリティ（`-p`），ファシリティ（`--facility`），実行ファイルなどの条件で絞り込み，`-o` で指定した形式で表示する．</span>
-<span id="cb16-58"></span>
-<span id="cb16-59"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> プライオリティ（PRIORITY）</span></span>
-<span id="cb16-60"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-61">      ログの重要度．syslog 由来の 0〜7 の8段階で，数字が小さいほど重要．</span>
-<span id="cb16-62">      0 `emerg`，1 `alert`，2 `crit`，3 `err`，4 `warning`，5 `notice`，6 `info`，7 `debug`．</span>
-<span id="cb16-63">      `journalctl -p warning` は 0〜4 を表示する．</span>
-<span id="cb16-64"></span>
-<span id="cb16-65"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> ファシリティ（SYSLOG_FACILITY）</span></span>
-<span id="cb16-66"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-67">      ログを出したプログラムの種類を表す syslog の分類．`kern`（カーネル），`user`，`mail`，`daemon`（常駐サービス），`auth`（認証），`cron`，`local0`〜`local7` などがある．`syslog()` などで送られたログには付くが，journal ソケットへ直接送られたログには付かないことがある．</span>
-<span id="cb16-68"></span>
-<span id="cb16-69"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> syslog</span></span>
-<span id="cb16-70"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-71">      Unix で古くから使われているログの仕組み（プロトコル・API）．アプリは `syslog()` で `/dev/log` にログを送り，syslog デーモンがファシリティとプライオリティに従って振り分けて保存する．</span>
-<span id="cb16-72"></span>
-<span id="cb16-73"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> rsyslogd</span></span>
-<span id="cb16-74"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-75">      syslog デーモンの実装の1つで，従来の `syslogd` の後継．Debian / Ubuntu の標準で，journald から転送されたログを `/var/log/syslog` などのテキストファイルに書き出す．</span>
-<span id="cb16-76"></span>
-<span id="cb16-77"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> PID (Process ID)</span></span>
-<span id="cb16-78"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-79">      OS が実行中のプロセスごとに割り当てる番号．同じ gnome-shell でも，起動し直せば別の PID になる．</span>
-<span id="cb16-80"></span>
-<span id="cb16-81"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> スタックトレース</span></span>
-<span id="cb16-82"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb16-83">      エラーが発生した時点での関数呼び出しの履歴．GJS のログでは `@file:///…/ファイル.js:行:列` の形で，エラーの発生箇所が示される．</span></code></pre></div></div>
-</div>
-
-
-</section>
-
- ]]></description>
-  <category>Linux</category>
-  <category>logging</category>
-  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-22-gnome-extensions/</guid>
-  <pubDate>Sun, 22 Nov 2026 00:00:00 GMT</pubDate>
-</item>
-<item>
-  <title>任意の２つのファイルのdiffを確認 by VS Code</title>
-  <dc:creator>Ryo Nakagami</dc:creator>
-  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-21-check-file-diff-via-vscode/</link>
-  <description><![CDATA[ 
-
-
-
-
-
-
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>TL;DRs
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li><code>code -d file1 file2</code> で任意の２ファイルを VS Code の diff エディタで並べて比較できる</li>
-<li>左が1つ目の引数（変更前），右が2つ目の引数（変更後）</li>
-<li>中央の矢印（Revert Block）を押すと，その差分ブロックを左の内容で右に上書きできる</li>
-<li><code>-n</code> を付けると新しいウィンドウで開くので，作業中のワークスペースを汚さずに比較できる</li>
-<li>ファイルパスを渡すだけなので，ワークスペース外のファイル同士でも比較できる</li>
-</ul>
-</div>
-</div>
-<section id="code---diff-コマンド" class="level2">
-<h2 class="anchored" data-anchor-id="code---diff-コマンド"><code>code --diff</code> コマンド</h2>
-<div id="cmd-" class="custom_command blog-custom-border">
-<p><span class="theorem-title"><strong>Command 1</strong></span> <span class="def-title"><code>code --diff</code></span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">--diff</span> file1.txt file2.txt</span>
-<span id="cb1-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> file1.txt file2.txt   <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 短縮形</span></span></code></pre></div></div>
-<ul>
-<li>2つのファイルを VS Code の diff エディタ（side-by-side 表示）で開く</li>
-<li>Git 管理下にある必要はない．ディスク上のファイルなら何でもよい</li>
-</ul>
-<table class="caption-top table">
-<thead>
-<tr class="header">
-<th>位置</th>
-<th>対応するファイル</th>
-<th>一般的な呼び方</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>左</td>
-<td>1つ目の引数（<code>file1</code>）</td>
-<td>変更前（original）</td>
-</tr>
-<tr class="even">
-<td>右</td>
-<td>2つ目の引数（<code>file2</code>）</td>
-<td>変更後（modified）</td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>引数の順番がそのまま左右の配置になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> old.txt new.txt</span>
-<span id="cb2-2"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">#        ↑左    ↑右</span></span></code></pre></div></div>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><a href="./figures/diff-example.png" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="code -d で styles.css を比較した例．右側にだけある37〜40行目が追加行として緑で表示される"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-21-check-file-diff-via-vscode/figures/diff-example.png" class="img-fluid figure-img" style="width:100.0%" alt="code -d で styles.css を比較した例．右側にだけある37〜40行目が追加行として緑で表示される"></a></p>
-<figcaption><code>code -d</code> で <code>styles.css</code> を比較した例．右側にだけある37〜40行目が追加行として緑で表示される</figcaption>
-</figure>
-</div>
-<ul>
-<li>上の例では，右のファイルにだけ <code>.blog-custom-border h3 { ... }</code> の4行が存在</li>
-<li>右端のスクロールバー（overview ruler）にも差分の位置が色で示される</li>
-</ul>
-<p><span class="mini-section">差分間の移動</span></p>
-<p>差分が多いときは，エディタ右上の ↑ / ↓ ボタンか，次のショートカットで差分ブロック間を移動します．</p>
-<div class="no-border-top-table">
-<table class="caption-top table">
-<colgroup>
-<col style="width: 30%">
-<col style="width: 60%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>操作</th>
-<th>ショートカット（Linux / Windows）</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>次の差分へ移動</td>
-<td><code>Alt+F5</code></td>
-</tr>
-<tr class="even">
-<td>前の差分へ移動</td>
-<td><code>Shift+Alt+F5</code></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p><span class="mini-section">Revert 機能</span></p>
-<p>左右のペインの間にある矢印アイコン（上図の37行目付近の <code>→</code>）が <strong>Revert Block</strong> ボタンです．押すと，その差分ブロックについて <strong>右（変更後）の内容を左（変更前）の内容で置き換えます</strong>．</p>
-<ul>
-<li>適用の向きは常に「左 → 右」．右側のファイルだけが書き換わる</li>
-<li>書き換えた直後は未保存状態．<code>Ctrl+S</code> で保存するまでディスク上のファイルは変わらない</li>
-<li>間違えて押した場合は <code>Ctrl+Z</code> で元に戻せる</li>
-</ul>
-<p>逆向き（右の内容を左に反映）にしたいときは，引数の順番を入れ替えて開き直します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> new.txt old.txt   <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># new.txt の内容で old.txt 側を戻したい場合</span></span></code></pre></div></div>
-</section>
-<section id="code--n-新しいウィンドウで開く" class="level2">
-<h2 class="anchored" data-anchor-id="code--n-新しいウィンドウで開く"><code>code -n</code>: 新しいウィンドウで開く</h2>
-<p><code>code -d</code> だけを実行すると，すでに開いている VS Code ウィンドウ（直前にアクティブだったウィンドウ）に diff タブが追加されます．作業中のプロジェクトとは無関係なファイルを比較したいときは，<code>-n</code> を付けて新しいウィンドウで開くと便利です．</p>
-<div id="cmd-" class="custom_command blog-custom-border">
-<p><span class="theorem-title"><strong>Command 2</strong></span> <span class="def-title"><code>code -n</code></span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-n</span>                 <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 空の新しいウィンドウを開く</span></span>
-<span id="cb4-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-n</span> file.txt        <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># file.txt を新しいウィンドウで開く</span></span>
-<span id="cb4-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-n</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> a.txt b.txt  <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># a.txt と b.txt の diff を新しいウィンドウで開く</span></span></code></pre></div></div>
-<ul>
-<li><code>-n</code>, <code>--new-window</code>: 必ず新しいウィンドウを開く</li>
-<li><code>-r</code>, <code>--reuse-window</code>: 逆に，必ず既存のウィンドウを使う</li>
-</ul>
-</div>
-<p><code>-n</code> で開いたウィンドウはフォルダを開いていない状態なので，比較が終わったらウィンドウごと閉じれば，作業中のウィンドウのタブやエクスプローラーには何も残りません．</p>
-<div class="no-border-top-table">
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 35%">
-<col style="width: 40%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>コマンド</th>
-<th>開く場所</th>
-<th>向いている場面</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>code -d a b</code></td>
-<td>直前にアクティブだったウィンドウ</td>
-<td>作業中のプロジェクト内のファイルを比較する</td>
-</tr>
-<tr class="even">
-<td><code>code -n -d a b</code></td>
-<td>新しいウィンドウ</td>
-<td>プロジェクト外のファイルを一時的に比較する</td>
-</tr>
-<tr class="odd">
-<td><code>code -r -d a b</code></td>
-<td>既存のウィンドウ（強制）</td>
-<td>設定で新しいウィンドウが開く挙動になっているとき</td>
-</tr>
-</tbody>
-</table>
-</div>
-<div id="exm-" class="custom_problem theorem example">
-<p><span class="theorem-title"><strong>Exmaple 1</strong></span> <span class="def-title">workspace外のファイルを比較</span></p>
-<p>Ubuntu では，新規ユーザー作成時に <code>/etc/skel/.bashrc</code> が <code>~/.bashrc</code> としてコピーされます．自分が <code>~/.bashrc</code> にどんな設定を追加したかを確認するには，この2つを比較します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">code</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-n</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> /etc/skel/.bashrc ~/.bashrc</span>
-<span id="cb5-2"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">#          ↑左: 配布時のデフォルト  ↑右: 自分が編集したもの</span></span></code></pre></div></div>
-<ul>
-<li>どちらのファイルも VS Code のワークスペース外にあるが，パスを渡すだけで比較できる</li>
-<li><code>-n</code> により，作業中のウィンドウとは別のウィンドウで開く</li>
-<li>右側が <code>~/.bashrc</code> なので，Revert Block を押すと自分の設定がデフォルトに戻る．比較だけなら押さない</li>
-</ul>
-</div>
-</section>
-<section id="appendix-キーバインドのカスタマイズと-neovim-との対応" class="level2">
-<h2 class="anchored" data-anchor-id="appendix-キーバインドのカスタマイズと-neovim-との対応">Appendix: キーバインドのカスタマイズと Neovim との対応</h2>
-<section id="差分移動のキーバインドを変更する" class="level3">
-<h3 class="anchored" data-anchor-id="差分移動のキーバインドを変更する">差分移動のキーバインドを変更する</h3>
-<p>既定の <code>Alt+F5</code> / <code>Shift+Alt+F5</code> は押しにくいので，筆者は Vim の <code>]c</code> / <code>[c</code> に寄せて <code>Super+]</code> / <code>Super+[</code> に変更しています．<code>keybindings.json</code> では Super キーを <code>meta</code> と書きます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode json code-with-copy"><code class="sourceCode json"><span id="cb6-1"><span class="ot" style="color: #003B4F;
-background-color: null;
-font-style: inherit;">[</span></span>
-<span id="cb6-2">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">{</span></span>
-<span id="cb6-3">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"key"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"meta+]"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-4">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"command"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"workbench.action.compareEditor.nextChange"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-5">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"when"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"textCompareEditorVisible"</span></span>
-<span id="cb6-6">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">}</span><span class="ot" style="color: #003B4F;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-7">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">{</span></span>
-<span id="cb6-8">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"key"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"alt+f5"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-9">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"command"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"-workbench.action.compareEditor.nextChange"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-10">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"when"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"textCompareEditorVisible"</span></span>
-<span id="cb6-11">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">}</span><span class="ot" style="color: #003B4F;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-12">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">{</span></span>
-<span id="cb6-13">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"key"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"meta+["</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-14">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"command"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"workbench.action.compareEditor.previousChange"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-15">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"when"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"textCompareEditorVisible"</span></span>
-<span id="cb6-16">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">}</span><span class="ot" style="color: #003B4F;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-17">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">{</span></span>
-<span id="cb6-18">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"key"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"shift+alt+f5"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-19">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"command"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"-workbench.action.compareEditor.previousChange"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">,</span></span>
-<span id="cb6-20">    <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">"when"</span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">:</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">"textCompareEditorVisible"</span></span>
-<span id="cb6-21">  <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">}</span></span>
-<span id="cb6-22"><span class="ot" style="color: #003B4F;
-background-color: null;
-font-style: inherit;">]</span></span></code></pre></div></div>
-<ul>
-<li><code>when</code> を <code>textCompareEditorVisible</code> に絞り，diff エディタ表示中だけ有効にする</li>
-<li><code>command</code> 先頭の <code>-</code> は既定の割り当ての解除を表す．ここでは diff エディタでの <code>Alt+F5</code> / <code>Shift+Alt+F5</code> を外している</li>
-</ul>
-<p><code>Alt+F5</code> / <code>Shift+Alt+F5</code> には，diff エディタ以外にも「変更箇所への移動」コマンドが <code>when</code> 違いで割り当てられています．筆者はこれらも同じ要領（追加 + <code>-</code> で既定を解除）で <code>Super+]</code> / <code>Super+[</code> に揃えています．</p>
-<div class="no-border-top-table">
-<table class="caption-top table">
-<colgroup>
-<col style="width: 28%">
-<col style="width: 36%">
-<col style="width: 36%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>画面</th>
-<th><code>when</code></th>
-<th>次へ / 前へ のコマンド</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>2ファイルの diff エディタ（<code>code -d</code> など）</td>
-<td><code>textCompareEditorVisible</code></td>
-<td><code>workbench.action.compareEditor.nextChange</code> / <code>previousChange</code></td>
-</tr>
-<tr class="even">
-<td>複数ファイルの diff エディタ（ソース管理の変更一覧など）</td>
-<td><code>activeEditor == 'multiDiffEditor'</code></td>
-<td><code>multiDiffEditor.goToNextChange</code> / <code>goToPreviousChange</code></td>
-</tr>
-<tr class="odd">
-<td>通常のエディタ上の Git 変更箇所（quick diff）</td>
-<td><code>editorTextFocus &amp;&amp; !textCompareEditorActive &amp;&amp; quickDiffDecorationCount != '0'</code></td>
-<td><code>workbench.action.editor.nextChange</code> / <code>previousChange</code></td>
-</tr>
-</tbody>
-</table>
-</div>
-<ul>
-<li>3つとも <code>when</code> が排他的なので，同じ <code>Super+]</code> / <code>Super+[</code> に割り当てても衝突しない</li>
-<li>Chat の編集間移動（Chat: Go to Next/Previous Chat Edit）は変更しておらず，<code>Alt+F5</code> / <code>Shift+Alt+F5</code> のまま</li>
-</ul>
-</section>
-<section id="vs-code-と-neovim-の操作対応表" class="level3">
-<h3 class="anchored" data-anchor-id="vs-code-と-neovim-の操作対応表">VS Code と Neovim の操作対応表</h3>
-<p>Vim / Neovim には diff mode が標準で備わっており，<code>nvim -d</code> で同じように２ファイルを比較できます．</p>
-<div class="no-border-top-table">
-<table class="caption-top table">
-<colgroup>
-<col style="width: 22%">
-<col style="width: 24%">
-<col style="width: 20%">
-<col style="width: 34%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>操作</th>
-<th>VS Code（既定）</th>
-<th>VS Code（カスタマイズ後）</th>
-<th>Neovim</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>2ファイルを比較して開く</td>
-<td><code>code -d a b</code></td>
-<td>同左</td>
-<td><code>nvim -d a b</code></td>
-</tr>
-<tr class="even">
-<td>新しいウィンドウで比較する</td>
-<td><code>code -n -d a b</code></td>
-<td>同左</td>
-<td>別のターミナルで <code>nvim -d a b</code>，または <code>:tabnew</code> してから比較</td>
-</tr>
-<tr class="odd">
-<td>次の差分へ移動</td>
-<td><code>Alt+F5</code></td>
-<td><code>Super+]</code></td>
-<td><code>]c</code></td>
-</tr>
-<tr class="even">
-<td>前の差分へ移動</td>
-<td><code>Shift+Alt+F5</code></td>
-<td><code>Super+[</code></td>
-<td><code>[c</code></td>
-</tr>
-<tr class="odd">
-<td>左の内容で右を戻す</td>
-<td>Revert Block（中央の矢印）</td>
-<td>同左</td>
-<td>右のウィンドウで <code>do</code>，または左のウィンドウで <code>dp</code></td>
-</tr>
-<tr class="even">
-<td>右の内容を左に反映する</td>
-<td>引数を入れ替えて開き直す</td>
-<td>同左</td>
-<td>左のウィンドウで <code>do</code>，または右のウィンドウで <code>dp</code></td>
-</tr>
-<tr class="odd">
-<td>元に戻す</td>
-<td><code>Ctrl+Z</code></td>
-<td>同左</td>
-<td><code>u</code></td>
-</tr>
-<tr class="even">
-<td>保存する</td>
-<td><code>Ctrl+S</code></td>
-<td>同左</td>
-<td><code>:w</code>（両方なら <code>:wa</code>）</td>
-</tr>
-<tr class="odd">
-<td>開いた後に比較を始める</td>
-<td>エクスプローラーで <strong>Compare Selected</strong></td>
-<td>同左</td>
-<td><code>:vert diffsplit b</code>，または両ウィンドウで <code>:windo diffthis</code></td>
-</tr>
-<tr class="even">
-<td>差分表示を更新する</td>
-<td>自動</td>
-<td>同左</td>
-<td><code>:diffupdate</code></td>
-</tr>
-<tr class="odd">
-<td>比較を終了する</td>
-<td>タブを閉じる</td>
-<td>同左</td>
-<td><code>:diffoff!</code></td>
-</tr>
-</tbody>
-</table>
-</div>
-<ul>
-<li><code>do</code> は diff obtain（反対側の内容を取り込む），<code>dp</code> は diff put（反対側へ送る）の略</li>
-<li>VS Code の Revert Block は左 → 右の一方向だけだが，Neovim は <code>do</code> / <code>dp</code> でどちら向きにも反映できる</li>
-<li>VS Code は既定で行頭・行末の空白差分を無視するが，Neovim は無視しない．揃えたい場合は <code>:set diffopt+=iwhite</code> を使う</li>
-</ul>
-</section>
-</section>
-<section id="references" class="level2">
-<h2 class="anchored" data-anchor-id="references">References</h2>
-<ul>
-<li><a href="https://code.visualstudio.com/docs/configure/command-line#_core-cli-options">Visual Studio Code &gt; Command Line Interface &gt; Core CLI options</a></li>
-<li><a href="https://code.visualstudio.com/docs/sourcecontrol/overview#_viewing-diffs">Visual Studio Code &gt; Source Control &gt; Viewing diffs</a></li>
-</ul>
-
-
-</section>
-
- ]]></description>
-  <category>vscode</category>
-  <category>coding</category>
-  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-21-check-file-diff-via-vscode/</guid>
-  <pubDate>Sat, 21 Nov 2026 00:00:00 GMT</pubDate>
 </item>
 </channel>
 </rss>
