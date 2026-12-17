@@ -1,0 +1,386 @@
+---
+title: "今まで使用できていたBluetoothが突然機能しなくなった"
+author: "Ryo Nakagami"
+date: "2026-12-05"
+date-modified: "2026-12-17"
+categories: [Ubuntu, network, 環境構築]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- 環境: Ubuntu 24.04 on a MBP 2016(13,1)
+- **MBP 13,1 の Bluetooth は USB ではなく UART につながっている**: Broadcom 製チップ（ACPI 名 `BCM2E7C`）を `hci_uart` ドライバ（Broadcom 用の `hci_bcm`）が UART 越しに動かしている
+- **`hci_uart` を読み込み直したら復活した**: `bluetoothd` を止めてから `hci_uart` を外して入れ直し，チップの初期化を待ってから `bluetoothd` を起動し直す
+- **`bluetoothctl list` に `Controller` が出れば復活**: 出なければ rfkill・カーネル更新・カーネルログを順に確認する
+
+:::
+
+## 何が起こっていたのか？
+
+::: {#exr- .custom_problem .blog-custom-border}
+### 昨日まで使えていた Bluetooth が使えない
+
+- 設定を変えた覚えはないのに，Bluetooth のマウスやイヤホンがつながらなくなった
+
+:::
+
+まず `journalctl` でカーネルログを確認してみます
+
+```bash
+$ sudo journalctl -k -b --no-pager | grep -iE 'bluetooth|hci0|hci_uart' | tail -30
+...
+Dec 04 19:55:56 kirby-no-mbp kernel: Bluetooth: hci0: BCM: Reset failed (-110)
+```
+
+Bluetoothチップの初期化に失敗していることがわかりました．ここからどう直したのかを以下解説します．
+
+
+### MBP 13,1 の Bluetooth はどうつながっているか
+
+一般的なノート PC の内蔵 Bluetooth は，基板上で **USB** につながっていて，`btusb` ドライバで動きます．
+一方 MBP 13,1 の Bluetooth は，Broadcom 製のチップが **UART（シリアル通信）** につながっています．
+
+| | 一般的なノート PC | MBP 13,1 |
+|---|---|---|
+| 接続方式 | USB | UART |
+| ドライバ | `btusb` | `hci_uart`（Broadcom 用の `hci_bcm`） |
+| チップの見つけ方 | USB の列挙（`lsusb`） | ACPI のデバイス表（`BCM2E7C`） |
+| チップの電源制御 | USB の電源管理 | Apple 独自の ACPI メソッド（`BTPU`・`BTPD` など） |
+
+UART は USB のように「挿されたら自動で見つかる」仕組みを持ちません．
+カーネルはファームウェアの ACPI 表から「このシリアルポートの先に Bluetooth チップがいる」と知り，`hci_uart` をそのポートに結び付けて初めて Bluetooth アダプタ（`hci0`）が現れます．
+そのため，USB の Bluetooth より**ドライバ・ACPI・シリアルポートのどこか1か所が崩れただけで，アダプタごと見えなくなりやすい**構成です．
+
+[MBP 13,1 でよく知られた問題]{.mini-section}
+
+[State of Linux on the MacBook Pro 2016 & 2017](https://github.com/Dunedan/mbp-2016-linux#bluetooth) には以下のような記述があります．
+
+> Works out of the box, except for the models without Touch Bar, which still suffer from a bug
+
+関連する [issue #29](https://github.com/Dunedan/mbp-2016-linux/issues/29) では，ドライバの初期化に失敗したとき，カーネルログに次のような行が出ると報告されています．
+
+```default
+hci_bcm BCM2E7C:00: BCM irq: -22
+hci_bcm BCM2E7C:00: invalid platform data
+hci_bcm: probe of BCM2E7C:00 failed with error -22
+```
+
+### 自分の環境がどこで止まっているか確認する
+
+```bash
+cat /sys/class/dmi/id/product_name
+uname -r
+rfkill list bluetooth
+systemctl is-active bluetooth
+bluetoothctl list
+ls /sys/bus/acpi/devices/ | grep BCM2E7C
+sudo journalctl -k -b | grep -iE 'bluetooth|hci|BCM2E7C'
+```
+
+| コマンド | 確認していること | 正常なら | 異常のときに疑う層 |
+|---|---|---|---|
+| `cat .../product_name` | Mac の機種 | `MacBookPro13,1` | 別機種なら UART 構成とは限らない |
+| `uname -r` | 動いているカーネル | — | 不調になる直前に更新していれば退行を疑う |
+| `rfkill list bluetooth` | 無線の遮断 | `Soft blocked: no` | rfkill（設定で OFF になっている） |
+| `systemctl is-active bluetooth` | `bluetoothd` の稼働 | `active` | ユーザー空間のサービス |
+| `bluetoothctl list` | アダプタの有無 | `Controller ... ` が1行出る | 出なければドライバ層 |
+| `ls ... \| grep BCM2E7C` | ACPI がチップを報告しているか | `BCM2E7C:00` | 出なければファームウェア側 |
+| `journalctl -k -b \| grep ...` | ドライバの初期化ログ | エラーなし | `failed with error` があればドライバ層 |
+
+<!-- TODO: 今回の実機での各コマンドの結果を表に追記する -->
+
+::: {.callout-note}
+### 解決策を読む前に
+
+- 上の表で**上から順に**見て，最初に異常が出た層から対処する
+- アダプタ（`hci0`）が見えていて rfkill も外れているなら，問題は接続先の機器側（ペアリング情報）の可能性が高い
+- サスペンド復帰後に限って起きる場合は，[サスペンドから復帰しない問題](../2026-12-16-mbp-with-ubuntu/index.qmd) と同じく，スリープ中の機器の電源状態が絡んでいる可能性がある
+
+:::
+
+## Solution：hci_uart を読み込み直す
+
+UART につながったチップは USB のように抜き挿しできないので，代わりにドライバ `hci_uart` を外して読み込み直し，チップの初期化をやり直させます．
+兄弟機の MacBookPro14,1 で同じ症状が出たときにも，この操作が使われています．
+
+[手順1：読み込み直す]{.mini-section}
+
+```bash
+sudo systemctl stop bluetooth
+sudo modprobe -r hci_uart && sleep 2 && sudo modprobe hci_uart
+sleep 8
+sudo systemctl start bluetooth
+sudo dmesg | grep -iE 'hci0|hci_uart' | tail -10
+bluetoothctl list
+```
+
+[手順2：確認する]{.mini-section}
+
+`bluetoothctl list` に次のような行が出れば復活です．
+
+```default
+Controller XX:XX:XX:XX:XX:XX ...
+```
+
+::: {.callout-note}
+### コマンドの読み方
+
+:::: {.no-border-top-table}
+
+| 行 | 意味 |
+|---|---|
+| `systemctl stop bluetooth` | 先に `bluetoothd` を止め，読み込み直しの途中でアダプタを触らせない |
+| `modprobe -r hci_uart && sleep 2 && modprobe hci_uart` | ドライバを外し，2秒置いてから読み込み直す．`&&` でつないでいるので，外すのに失敗したらそこで止まる |
+| `sleep 8` | ドライバがチップの初期化を終えるのを待つ |
+| `systemctl start bluetooth` | 初期化が終わったアダプタに対して `bluetoothd` を起動し直す |
+| `dmesg \| grep -iE 'hci0\|hci_uart'` | 読み込み直したときのカーネルログを確認する |
+| `bluetoothctl list` | OS がアダプタを認識したかを確認する |
+
+::::
+
+:::
+
+[それでも直らないとき]{.mini-section}
+
+- `modprobe -r` が `in use` で失敗する: 再起動で同じ効果が得られる
+- `bluetoothctl list` は出るが使えない: `rfkill list bluetooth` で `Soft blocked: yes` なら `sudo rfkill unblock bluetooth` で遮断を外す
+- 再起動しても `failed with error` が出続ける: 不調になる直前にカーネルを更新していれば，GRUB の `Advanced options for Ubuntu` から1つ前のカーネルで起動し，戻るなら原因はカーネル側の変更
+
+不調が起きた起動と，正常だった起動のカーネルログを比べると，どこで初期化が止まったかを確認できます．
+
+```bash
+journalctl --list-boots | tail -5
+sudo journalctl -k -b -1 | grep -iE 'bluetooth|hci|BCM2E7C|serial'   # 1つ前の起動
+```
+
+## Appendix: UART（シリアル通信）
+
+::: {#def- .custom_problem .blog-custom-border}
+### UART
+
+- UART（Universal Asynchronous Receiver/Transmitter）は，データを1ビットずつ順番に送るシリアル通信の回路
+- 送信（TX）と受信（RX）の2本の線で双方向にやり取りし，送り手と受け手でクロック線を共有しない（非同期）
+- 1秒あたりに送るビット数（ボーレート）を両端であらかじめ揃えておくことで，受け手がビットの区切りを判断する
+
+:::
+
+![UART の配線：TX と RX を交差させてつなぎ，クロック線は持たない．](figures/uart-wiring.svg){#fig-uart-wiring}
+
+@fig-uart-wiring のように，一方の TX（送信）を相手の RX（受信）へ交差させてつなぎ，GND で電位の基準を揃えます．
+タイミングを知らせるクロック線が無いので，両端は同じボーレートで動くことを前提に通信します．
+
+[1文字の送り方]{.mini-section}
+
+![1文字分の信号：スタートビット，8ビットのデータ，ストップビットの順に送る．](figures/uart-frame.svg){#fig-uart-frame}
+
+@fig-uart-frame は文字「A」（0x41）を送るときの線の電圧の変化です．
+線は何も送っていないとき `1` のまま待機します．
+
+1. **スタートビット**: `0` を1ビット送り，「これからデータが来る」ことを知らせる
+2. **データビット**: 通常8ビットを下位ビットから順に送る
+3. **ストップビット**: `1` を送って1文字の終わりを示し，待機状態に戻る
+
+クロック線がないので，受け手はスタートビットの立ち下がりを合図に，ボーレートから計算した間隔でビットを読み取ります．
+両端のボーレートがずれると，ビットの区切りを読み違えて文字化けします．
+
+[USB（Universal Serial Bus）との機器のつなぎ方の違い]{.mini-section}
+
+![UART と USB の違い：UART は接続先を ACPI 表などで知らされ，USB は挿すと自動で見つかる．](figures/uart-vs-usb.svg){#fig-uart-vs-usb}
+
+@fig-uart-vs-usb のとおり，最も大きな違いは「つながった機器をどう見つけるか」です．
+MBP 13,1 の Bluetooth が ACPI 表に頼っているのはこのためです．
+
+| | UART | USB |
+|---|---|---|
+| つながった機器の検出 | 仕組みがない．接続先は別の手段（ACPI 表など）で知らされる | 挿すとホストが自動で列挙する |
+| 機器の識別 | なし | ベンダー ID・プロダクト ID |
+| 通信の取り決め | ボーレートなどを両端で事前に合わせる | 規格がまとめて決める |
+| 主な用途 | 基板上のチップ同士の接続，組み込み機器のデバッグ端子 | 周辺機器の接続 |
+
+[USB 3.0 とのデータの送り方の違い]{.mini-section}
+
+USB もデータを1ビットずつ順に送るシリアル通信ですが，データの包み方と，1バイトを線に乗せる方法が UART と異なります．
+ここでは USB 3.0（SuperSpeed，5 Gbps）で，文字「AB」（0x41, 0x42）の2バイトを送る場合を比べます．
+
+![2文字の包み方：UART は文字ごとに区切り，USB 3.0 はヘッダとペイロードのパケットにまとめる．](figures/uart-usb-framing.svg){#fig-uart-usb-framing}
+
+@fig-uart-usb-framing のように，UART は1文字ごとにスタートビットとストップビットで挟みます．
+受け手は文字ごとにスタートビットでタイミングを合わせ直すので，「A」と「B」の間はどれだけ空いても構いません．
+
+USB 3.0 は文字単位では区切らず，データをパケットにまとめて送ります．
+データのパケットは，宛先などを書いた**ヘッダ（DPH）**と，データ本体の**ペイロード（DPP）**を続けて送る形です．
+
+- **開始・終了**: データには現れない特別な記号を4つ並べ，パケットの始まりと終わりを示す
+- **ヘッダ**: 宛先の機器・エンドポイント・データの長さなど
+- **CRC-16 / CRC-32**: ヘッダとデータがそれぞれ壊れていないかを確かめる誤り検出の符号
+- **LCW（Link Control Word）**: リンク層での送り直しなどの管理に使う
+- **データ**: 「A」「B」の2バイトをそのまま続けて並べる．バイトの間にスタートやストップのビットは入らない
+
+受け手は受け取ると ACK のパケットを返し，CRC が合わなければ送り直しになります．
+2バイトだけ送ると，UART の 20 ビットに対して USB 3.0 はデータのパケットだけで 34 記号 ＝ 340 ビットを使います．
+ただし，ペイロードには1パケットで最大 1024 バイトまで詰められるので，まとめて送るほど効率が上がります．
+
+![1バイトの線への乗せ方：UART は前後にビットを足すだけ，USB 3.0 はかき混ぜてから 10 ビットの記号に置き換える．](figures/uart-vs-8b10b.svg){#fig-uart-vs-8b10b}
+
+@fig-uart-vs-8b10b は，1バイトを線に乗せるまでの処理を比べたものです．
+
+| | UART | USB 3.0 |
+|---|---|---|
+| 1バイトの表し方 | 8ビットのまま，前後にスタート・ストップを1ビットずつ足す | スクランブルでかき混ぜてから，**8b/10b 符号化**で10ビットの記号に置き換える |
+| 線 | TX 1本（GND との電圧差で読む） | 送信用 SSTX± と受信用 SSRX± の差動ペア（2本の差で読む）．送受信を同時にできる |
+| 受け手のタイミング合わせ | 文字ごとにスタートビットの立ち下がりで合わせ直す | 8b/10b が保証する頻繁な電圧の変化から，受け手がクロックを取り出し続ける |
+| 誤り対策 | なし（あってもパリティ程度） | CRC と送り直し |
+| 「AB」に使うビット数 | 20 ビット | データのパケットだけで 340 ビット（ACK などは別） |
+
+UART は1文字ごとに合わせ直すので，その間にタイミングがずれなければ十分です．
+USB 3.0 は区切りなく長いパケットを 5 Gbps で送るため，途中で電圧の変化が途切れると受け手がクロックを見失います．
+そこで 8b/10b 符号化で，0 や 1 が6個以上続かないように8ビットを10ビットの記号に置き換え，一定の間隔で必ず電圧が変化するようにしています．
+置き換えで 2 ビット増える分，実際に運べるデータは 5 Gbps の8割（4 Gbps）になります．
+
+なお，USB 3.0 のコネクタには USB 2.0 用の D+ / D− の線も残っていて，USB 2.0 の機器とはそちらで通信します．
+
+[Linux での見え方]{.mini-section}
+
+- 一般的なシリアルポートは `/dev/ttyS0` のようなデバイスファイルとして現れ，アプリがそこへ読み書きする
+- 基板上の Bluetooth チップのように，相手が決まっているシリアルポートは **serdev** という仕組みでカーネル内のドライバ（MBP 13,1 では `hci_uart`）に直接結び付けられ，`/dev/ttyS*` としては使われない
+- MBP 13,1 の UART コントローラ（`dw-apb-uart`）は，issue #29 では 3000000（3 Mbps）のボーレートで動いていると報告されている
+
+::: {#exm- .custom_problem }
+### MBP 13,1 の Bluetooth が UART につながっていることを確かめる
+
+まず，OS が認識している Bluetooth アダプタを一覧します．
+
+```bash
+ls /sys/class/bluetooth/
+```
+
+```default
+hci0
+```
+
+アダプタ `hci0` が接続されているBluetoothアダプタとなります．Bluetoothコントローラごとに１つアサインされます．
+一般的なPCやノートPCでは，基本的に1つです．
+
+`/sys/class/bluetooth/hci0/device` は，`hci0` の実体となる機器へのシンボリックリンクです．
+リンク先をたどると，物理的な接続経路・バスの種類・使用中のドライバがわかります．
+
+```bash
+d=$(readlink -f /sys/class/bluetooth/hci0/device)
+
+echo "$d"                                  # 物理的な接続経路
+basename "$(readlink -f "$d/subsystem")"   # バスの種類
+basename "$(readlink -f "$d/driver")"      # 使用中のドライバ
+```
+
+このときの出力は
+
+```default
+/sys/devices/pci0000:00/0000:00:1e.0/dw-apb-uart.2/dw-apb-uart.2:0/dw-apb-uart.2:0.0/serial0/serial0-0
+serial
+hci_uart_bcm
+```
+
+経路に UART コントローラ `dw-apb-uart.2` が含まれ，その先の `serial0/serial0-0` が Bluetooth チップです．
+バスは serdev の `serial`，ドライバは `hci_bcm` の serdev 用の名前である `hci_uart_bcm` です．
+PCI につながった UART コントローラの先に，Bluetooth チップが serdev の機器として結び付けられていることがわかります．
+
+:::
+
+***
+
+::: {#exm- .custom_problem }
+### デスクトップ PC の Bluetooth が USB につながっていることを確かめる
+
+比較のため，USB 接続の Bluetooth アダプタを積んだ筆者のデスクトップ PC で同じコマンドを実行します．
+
+```bash
+ls /sys/class/bluetooth/
+```
+
+```default
+hci0
+```
+
+こちらもアダプタは `hci0` です．リンク先をたどります．
+
+```bash
+d=$(readlink -f /sys/class/bluetooth/hci0/device)
+
+echo "$d"                                  # 物理的な接続経路
+basename "$(readlink -f "$d/subsystem")"   # バスの種類
+basename "$(readlink -f "$d/driver")"      # 使用中のドライバ
+```
+
+このときの出力は
+
+```default
+/sys/devices/pci0000:00/XXXX:XX:XX.X/XXXX:XX:XX.X/XXXX:XX:XX.X/XXXX:XX:XX.X/usbX/X-X/X-X:1.0
+usb
+btusb
+```
+
+経路に `usbX/X-X` が含まれ，バスは `usb`，ドライバは `btusb` です．
+PCI につながった USB コントローラの先に，Bluetooth アダプタが USB 機器としてぶら下がっています．
+
+:::
+***
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: hci_uart / hci_bcm
+    description: |
+      UART につながった Bluetooth チップを動かす Linux のドライバ．`hci_uart` が UART 越しに HCI（ホストとチップの間の Bluetooth 標準の命令形式）をやり取りし，`hci_bcm` はその中の Broadcom 製チップ向けの部分で，チップの初期化や電源操作を受け持つ．USB 接続のチップを動かす `btusb` に相当する．
+
+  - def: BCM2E7C
+    description: |
+      MBP 13,1 の Bluetooth チップに，ファームウェアの ACPI 表で付けられている識別名．Linux では `/sys/bus/acpi/devices/BCM2E7C:00` として見え，`hci_bcm` はこの名前を手がかりにチップを見つける．カーネルログで `BCM2E7C:00` を探すと，Bluetooth ドライバの初期化結果を確かめられる．
+
+  - def: ACPI (Advanced Configuration and Power Interface)
+    description: |
+      ファームウェアが OS に，本体に載っている機器の一覧と電源操作の方法を伝えるための規格．USB のように自動で見つからない基板上の機器は，ACPI 表に書かれた情報をもとに OS がドライバを結び付ける．Mac は Bluetooth チップの電源操作を `BTPU`（電源オン）・`BTPD`（電源オフ）などの独自 ACPI メソッドで公開している．
+
+  - def: serdev (Serial Device Bus)
+    description: |
+      シリアルポートの先に決まった機器がつながっている場合に，そのポートをカーネル内のドライバへ直接結び付ける Linux の仕組み．基板上の Bluetooth チップなどに使われ，結び付けられたポートは `/dev/ttyS*` としてアプリからは使われない．以前はユーザー空間から `btattach` などでポートとドライバを手動でつないでいた．
+
+  - def: rfkill
+    description: |
+      Wi-Fi や Bluetooth などの無線を OS から遮断・解除する Linux の仕組みと，その操作コマンド．`rfkill list` で遮断状態を表示し，`Soft blocked: yes` はソフトウェア（設定画面など）による遮断，`Hard blocked: yes` は物理スイッチなどによる遮断を表す．`sudo rfkill unblock bluetooth` でソフトウェアの遮断を外せる．
+
+  - def: modprobe -r
+    description: |
+      読み込まれているカーネルモジュールを取り外すコマンド．`-r` を付けずに実行すると読み込み直すので，`modprobe -r hci_uart` のあと `modprobe hci_uart` とすれば，再起動せずにドライバの初期化をやり直せる．モジュールが使用中だと `in use` で失敗する．
+
+  - def: ボーレート (baud rate)
+    description: |
+      シリアル通信で1秒あたりに送る信号の数．UART では1信号が1ビットなので，ほぼ bps と同じ意味になる．クロック線を持たない UART では，送り手と受け手のボーレートを事前に揃えておかないとビットの区切りを読み違える．
+
+  - def: 8b/10b 符号化 (8b/10b encoding)
+    description: |
+      8ビットのデータを，決められた表に従って10ビットの記号に置き換える符号化の方式．0 や 1 が6個以上続かず，0 と 1 の数がほぼ釣り合う記号だけを使うので，受け手は頻繁に起きる電圧の変化からクロックを取り出せる．データには使わない特別な記号もあり，パケットの開始・終了などの目印に使う．USB 3.0（5 Gbps）・PCI Express 2.0 以前・SATA などで使われ，2ビット増える分，実際に運べるデータは8割になる．
+
+  - def: スクランブル (scrambling)
+    description: |
+      送るデータを擬似乱数の列と XOR してかき混ぜる処理．同じ値が続くデータでも信号のパターンが偏らなくなり，電磁ノイズが特定の周波数に集中するのを防ぐ．受け手は同じ擬似乱数の列と XOR し直して元のデータに戻す．USB 3.0 では 8b/10b 符号化の前に行う．
+```
+
+:::
+
+References
+----------
+- [Dunedan/mbp-2016-linux（State of Linux on the MacBook Pro 2016 & 2017）](https://github.com/Dunedan/mbp-2016-linux)
+- [Dunedan/mbp-2016-linux issue #29: Bluetooth Problem](https://github.com/Dunedan/mbp-2016-linux/issues/29)
+- [Troubleshooting Ubuntu on a 2016 MacBook Pro](../2026-12-16-mbp-with-ubuntu/index.qmd)
