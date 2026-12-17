@@ -1,0 +1,421 @@
+---
+title: "Troubleshooting Ubuntu on a 2016 MacBook Pro"
+author: "Ryo Nakagami"
+date: "2026-12-16"
+date-modified: "2026-12-17"
+categories: [Ubuntu]
+listing_category: development
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- 対象ハードウェア: MacBook Pro (13-inch, 2016, Thunderbolt 3ポートx 2, Touch Barなし)
+- **原因はSSDの省電力**: スリープ中にNVMe SSDの電源まで切れ（D3cold），復帰時に応答しなくなる
+- **直し方は0を書くだけ**: SSDの `d3cold_allowed` を `1`（既定，起きない）から `0`（起きる）にすると，SSDがD3coldに入らなくなる
+- **設定ファイルが必須**: 値は起動のたびに1へ戻るので，`/etc/tmpfiles.d/` で毎回0にする
+- suspendは `Super` キーを押して `suspend`と入力し，`Enter` を押せば簡単にできる
+
+:::
+
+## Trouble 1: スリープには入るが，戻ってこない
+
+::: {#exr- .custom_problem .blog-custom-border}
+### suspendから戻すことができない
+
+- `systemctl suspend` や蓋を閉じたあと，キーや電源ボタンを押しても起きない
+
+:::
+
+僕が直面した症状は，スリープに入るところまでは正常ですが，復帰操作をしても画面は黒いままで，電源ボタンの長押しで強制終了するしかないという
+ものでした．
+
+今回の `MacBookPro13,1` では，原因は画面やキーボードではなく，**NVMe SSDの省電力状態**に起因するもので，
+スリープ中に深く眠りすぎたSSD(= **PCI機器電源状態がD3cold**)が，復帰時に応答しなくなっていたという事象でした．
+
+なぜSSDが起きないだけでPC全体が固まるのかを理解するために，まずサスペンドの流れを確認します
+
+### そもそもサスペンドとは
+
+::: {#def- .custom_problem .blog-custom-border}
+### サスペンド
+
+- サスペンドは，作業状態をメモリに残したまま，それ以外を外側から順に止め，起きるときに逆順で戻す動作
+- メモリだけは通電し続けるので，復帰すると作業中の画面にすぐ戻れる
+- Linux では `systemctl suspend` や蓋を閉じる操作で入り，復帰時にはカーネルが各デバイスを順に再開させる
+
+:::
+
+今回の環境で使っている deep（S3）では，@fig-suspend-flow のように進みます．
+
+![deep（S3）サスペンドの流れ：外側から順に止め，起きるときは逆順で戻す．](figures/suspend-flow.svg){#fig-suspend-flow}
+
+[眠るとき]{.mini-section}
+
+1. **受付**: `systemctl suspend` や蓋を閉じる操作を，systemd が受け取る
+2. **アプリを止める**: 未書き込みのデータをディスクへ書き出し，全プロセスを凍結する．アプリは終了せず，一時停止するだけ
+3. **機器を止める**: カーネルが画面・Wi-Fi・USB・SSDなどのドライバに停止を指示し，各機器が省電力状態に入る
+4. **CPUを止める**: CPUコアを1つだけ残して停止する
+5. **ファームウェアに渡す**: Mac側のファームウェアが本体の電源をほぼ落とす．メモリだけは，内容を保つためにわずかに通電し続ける
+
+[起きるとき]{.mini-section}
+
+1. 電源ボタン・キー・蓋などの信号で，ファームウェアが動き出す
+2. 通常の起動とは違い，メモリに残っているカーネルの続きへ戻る
+3. 残りのCPUコアと各機器を起こす
+4. プロセスの凍結を解除すると，元の画面（通常はロック画面）に戻る
+
+### 今回の不具合の機序
+
+今回の不具合は，眠るときの「機器を止める」でSSDが電源ごと切れ（D3cold），起きるときの「CPU・機器を起こす」でSSDが応答しないために起きます．
+
+![対策前の流れ：スリープ中にSSDがD3coldに入り，復帰時の再開要求に応答しない．](figures/suspend-failure.svg){#fig-suspend-failure}
+
+@fig-suspend-failure のように，OSは再開しようとしますが，OS本体が入っているSSDが応答しません．
+
+[MBP 13.1 でよく知られた問題]{.mini-section}
+
+MBPのLinux対応まとめである[State of Linux on the MacBook Pro 2016 & 2017](https://github.com/Dunedan/mbp-2016-linux#suspend--hibernation)には以下のような記述があります
+
+> Putting the MacBook Pro into suspend mode works on all models, but successful resume requires additional prerequisites as explained below.
+>
+> Models with Apple's NVMe controller (MacBookPro13,1, MacBookPro13,2, MacBookPro14,1 and MacBookPro14,2) require disabling the d3cold PCIe power state for the NVMe controller to successfully wake up again:
+
+つまるところ，13.1などのApple製NVMe搭載機で，suspendやhybernationからの復帰には`d3cold`の無効化が必要ということです．
+
+
+### 自分の機種が当てはまるか確認する
+
+```bash
+cat /sys/class/dmi/id/product_name
+lspci -nn | grep -Ei 'nvme|non-volatile|mass storage|vga|display'
+cat /sys/power/mem_sleep
+cat /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed
+```
+
+| コマンド | 確認していること | 今回の結果 | わかること |
+|---|---|---|---|
+| `cat /sys/class/dmi/id/product_name` | Macの機種 | `MacBookPro13,1` | 復帰しない報告がある機種 |
+| `lspci -nn | grep ...` | SSDとGPUの型番，PCIアドレス | SSD: `01:00.0 Apple S3X NVMe [106b:2003]`<br>GPU: `Intel Iris 540` | 問題のSSDを積んでいる．AMD GPU由来ではない |
+| `cat /sys/power/mem_sleep` | サスペンドの方式 | `s2idle [deep]` | `[ ]` で囲まれたdeepを使用中 |
+| `cat .../d3cold_allowed` | SSDをD3coldに入れてよいか | `1` | 許可されたまま．対策前の状態 |
+
+
+::: {.callout-note}
+### 解決策を読む前に
+
+- `MacBookPro13,2`・`14,1`・`14,2` も同じ対策の対象
+- SSDのアドレスが `01:00.0` と違う場合は，以降のコマンドを読み替える必要あり
+- 15インチのAMD GPU搭載機は，内蔵のIntel GPUで動いていないと復帰できないという別の制約がある
+
+:::
+
+## Solution：SSDをD3coldに入れない
+
+![対策後の流れ：SSDはD3hotで待機し，復帰時の再開要求に応答する．](figures/suspend-fixed.svg){#fig-suspend-fixed}
+
+@fig-suspend-fixed のとおり，変わるのはスリープ中のSSDの状態だけで，OS側は同じdeepスリープのままです．
+
+[手順1：一時的に試す]{.mini-section}
+
+作業中のファイルを保存してから実行します．スリープしたら30秒ほど置き，キーか電源ボタンを短く押します．復帰に1分ほどかかることがあるので，2分は待ってください．
+
+```bash
+echo 0 | sudo tee /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed
+systemctl suspend
+```
+
+[手順2：復帰できたら永続化する]{.mini-section}
+
+```bash
+echo 'w /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed - - - - 0' \
+  | sudo tee /etc/tmpfiles.d/mbp-nvme-d3cold.conf
+sudo reboot
+```
+
+![永続化の仕組み：起動のたびに systemd-tmpfiles が0を書き戻す．](figures/tmpfiles-persist.svg){#fig-tmpfiles-persist}
+
+手順1だけでは，次の再起動で値が1に戻り，元の症状に戻ります．@fig-tmpfiles-persist のように，設定ファイルを置いておくと起動のたびに0が書き込まれます．
+
+[手順3：再起動後に確認する]{.mini-section}
+
+```bash
+cat /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed   # 0ならOK
+```
+
+`0` を確認したら，もう一度スリープし，最後に蓋の開閉でも復帰するか試します．
+
+[元に戻す]{.mini-section}
+
+```bash
+sudo rm /etc/tmpfiles.d/mbp-nvme-d3cold.conf
+sudo reboot
+```
+
+
+::: {.callout-note}
+### 設定行の読み方
+
+```bash
+w /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed - - - - 0
+```
+
+:::: {.no-border-top-table}
+
+| 部分 | 意味 |
+|---|---|
+| `w` | 既存のファイルに書き込む（write） |
+| `/sys/...` | 書き込み先 |
+| `- - - -` | 権限・所有者・グループ・保持期間．今回は使わないので省略 |
+| `0` | 書き込む値 |
+
+
+::::
+
+:::
+
+## Trouble 2: 起動音を消したい
+
+::: {#exr- .custom_problem .blog-custom-border}
+### 電源を入れるたびに起動音が鳴る
+
+- Ubuntu を入れたあとも，電源投入や再起動のたびに Mac の起動音が鳴る
+- Ubuntu 側で音量をミュートにしても止まらない
+
+:::
+
+起動音を鳴らしているのは Ubuntu ではなく，OS より前に動く **Mac のファームウェア**です．
+ファームウェアは本体内の **NVRAM** に保存された `StartupMute` という変数を見て，鳴らすかどうかを決めています．
+そのため，Ubuntu の音量ではなく，この変数を書き換える必要があります．
+
+![起動音の持ち主：鳴らすのは OS より前に動くファームウェアで，Ubuntu の音量設定は届かない．](figures/startup-chime-owner.svg){#fig-startup-chime-owner}
+
+### そもそも NVRAM 変数とは
+
+::: {#def- .custom_problem .blog-custom-border}
+### NVRAM 変数（EFI 変数）
+
+- 電源を切っても消えない，ファームウェア用の設定値の保存領域
+- Mac は起動音の有無を `StartupMute` という変数で決める
+
+:::
+
+UEFI で起動している Linux からは，EFI 変数が `/sys/firmware/efi/efivars/` 配下に「変数名-GUID」というファイルとして見えます（efivarfs）．
+このファイルに書き込むと，カーネルがファームウェアを通して NVRAM に保存します．
+
+[ファイルの中身]{.mini-section}
+
+1. **先頭4バイト**: 変数の属性．`07 00 00 00` は「電源を切っても残す・起動中も OS からも読み書きできる」を表す
+2. **5バイト目以降**: 変数の値．`StartupMute` では `01` でミュート，`00` で鳴る
+
+[macOS での設定との関係]{.mini-section}
+
+macOS が残っていれば，システム設定のサウンドや `sudo nvram StartupMute=%01` でも同じ変数を書き換えられます．
+Ubuntu だけの環境では，efivars のファイルへ直接書き込みます．
+
+### 現在の設定を確認する
+
+```bash
+V=/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82
+ls /sys/firmware/efi
+ls "$V"
+sudo hexdump -C "$V"
+lsattr "$V"
+```
+
+| コマンド | 確認していること | 結果の読み方 |
+|---|---|---|
+| `ls /sys/firmware/efi` | UEFI で起動しているか | ディレクトリがあれば UEFI．無ければ efivars は使えない |
+| `ls "$V"` | `StartupMute` 変数があるか | 無ければ未設定で，起動音は鳴る |
+| `sudo hexdump -C "$V"` | 変数の値 | 末尾が `01` ならミュート，`00` なら鳴る |
+| `lsattr "$V"` | 書き込み保護の有無 | `i` が付いていれば，書き込む前に `chattr -i` で外す |
+
+::: {.callout-note}
+### 解決策を読む前に
+
+- **ファイル名を間違えると別のEFI変数を書き換えるおそれがある**ので，`V=` の行は手で打たずにコピーする
+- 書き換わるのは本体の NVRAM なので，Ubuntu を入れ直しても設定は残る
+- macOS が使える場合は，macOS 側で設定するほうが安全
+
+:::
+
+## Solution：NVRAM の StartupMute に 01 を書く
+
+![起動音を消す仕組み：Ubuntu から StartupMute に 01 を書き，次の起動からファームウェアが鳴らさなくなる．](figures/startup-mute.svg){#fig-startup-mute}
+
+@fig-startup-mute のとおり，Ubuntu から書いた値は NVRAM に残り，次の電源投入でファームウェアが読みます．
+
+[手順1：ミュートの値を書き込む]{.mini-section}
+
+```bash
+V=/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82
+# 変数が既にある場合だけ書き込み保護を外す
+[ -e "$V" ] && sudo chattr -i "$V"
+# ミュート（先頭4バイトは属性，最後の01が値）
+printf '\007\000\000\000\001' | sudo tee "$V" >/dev/null
+# 確認：末尾が 01 ならOK
+sudo hexdump -C "$V"
+```
+
+[手順2：再起動して確認する]{.mini-section}
+
+```bash
+sudo reboot
+```
+
+電源が入ったときに起動音が鳴らなければ完了です．
+
+[元に戻す]{.mini-section}
+
+鳴るように戻すときは，`printf` の最後の `\001` を `\000` に変えて，全体を実行し直します．
+
+```bash
+V=/sys/firmware/efi/efivars/StartupMute-7c436110-ab2a-4bbb-a880-fe41995c9f82
+[ -e "$V" ] && sudo chattr -i "$V"
+printf '\007\000\000\000\000' | sudo tee "$V" >/dev/null
+sudo hexdump -C "$V"   # 末尾が 00 ならOK
+```
+
+::: {.callout-note}
+### 書き込む値の読み方
+
+```bash
+printf '\007\000\000\000\001'
+```
+
+:::: {.no-border-top-table}
+
+| 部分 | 意味 |
+|---|---|
+| `\007\000\000\000` | 属性（4バイト）．`07` は不揮発・起動中アクセス可・OS からアクセス可の3つを合わせた値 |
+| `\001` | 値（1バイト）．`01` でミュート，`00` で鳴る |
+| `printf` の8進数表記 | `\007` は8進数の7で，1バイトの `07` を出力する．`echo` だと末尾に改行が付くので使わない |
+
+::::
+
+:::
+
+
+## Appendix: ハイバネーションとサスペンドの違い
+
+::: {#def- .custom_problem .blog-custom-border}
+### ハイバネーション
+
+- 作業状態を丸ごとディスクに書き出して，電源を完全に切る機能
+- Linux では `systemctl hibernate` で入る．
+
+:::
+
+次に電源を入れると，書き出した内容をメモリに読み戻し，続きから再開します．
+
+- サスペンドは机の上をそのままにした仮眠
+- ハイバネーションは机の上を写真に撮って片付け，あとで元どおりに並べ直す方法
+
+[流れ]{.mini-section}
+
+1. サスペンドと同じように，アプリを凍結する
+2. メモリの内容を圧縮し，ディスクの swap 領域に書き出す
+3. 電源を完全に切る
+4. 次の電源オンではまず普通に起動が始まり，途中でカーネルが swap 内の保存データを見つける
+5. それをメモリに戻し，凍結を解除して元の画面に戻る
+
+[サスペンドとの使い分け]{.mini-section}
+
+| | サスペンド | ハイバネーション |
+|---|---|---|
+| 電池の減り | 少しずつ減る | ほぼゼロ |
+| 電池が切れたら | 作業状態は消える | 残る |
+| 復帰 | 数秒程度 | 起動と同じくらいかかる |
+| 必要なもの | 特になし | メモリの使用量が収まる大きさの swap |
+| 向く場面 | 数時間〜一晩 | 数日放置 |
+
+両者を組み合わせた suspend-then-hibernate もあります．最初はサスペンドし，一定時間たつと自動でハイバネーションに移る方式です．
+
+[この MacBook Pro では]{.mini-section}
+
+Ubuntu では標準で使えるようになっておらず，swap の拡張と，起動時に保存場所を教える `resume=` の設定が必要です．
+またこの機種では，サスペンドとハイバネーションへの対応は「一部動作」という扱いなので，設定しても安定して復帰できるとは限りません（[State of Linux on the MacBook Pro 2016 & 2017](https://github.com/Dunedan/mbp-2016-linux#suspend--hibernation)）．
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: suspend-then-hibernate
+    description: |
+      最初はサスペンドし，一定時間たつと自動でハイバネーションに移る systemd のスリープ方式．短時間ならサスペンドの速い復帰を使い，長く放置したときは電池切れで作業状態を失わないようにする．移るまでの時間は `/etc/systemd/sleep.conf` の `HibernateDelaySec=` で決める．
+
+  - def: /sys/power/mem_sleep
+    description: |
+      サスペンド（suspend-to-RAM）をどの方式で行うかを表示・選択する sysfs のファイル．`cat` するとその機種で使える方式が `s2idle [deep]` のように並び，`[ ]` で囲まれたものが現在の方式となる．`echo s2idle | sudo tee /sys/power/mem_sleep` のように方式名を書き込むと，以降の `systemctl suspend` がその方式で眠る．書き換えた値は再起動で既定値に戻り，起動時から変えたいときはカーネルパラメータ `mem_sleep_default=` を使う．
+
+  - def: deep / s2idle (Suspend-to-RAM / Suspend-to-Idle)
+    description: |
+      `/sys/power/mem_sleep` で選べる Linux のサスペンドの方式．`deep` は ACPI の S3 にあたり，メモリだけを通電したまま本体の電源をほぼ落とすので電池の減りが少なく，復帰時にはファームウェアが動き出してからカーネルの続きへ戻る．`s2idle` はファームウェアを使わずカーネルだけでプロセスを凍結し，機器を省電力状態にして CPU を最も深いアイドルに入れる方式で，復帰しやすい代わりに電池の減りが速い．ほかに ACPI の S1 にあたる `shallow` があるが，最近の機種ではほとんど使えない．
+
+  - def: PCI 機器 (PCI デバイス, PCI / PCI Express)
+    description: |
+      CPU とチップセットに PCI 系のバスで接続された機器のこと．現在のノート PC では，SSD（NVMe）・GPU・Wi-Fi・USB や Thunderbolt のコントローラなど，基板に組み込まれた主要な機器の多くが PCI Express（PCIe）で接続されている．PCIe は旧来の PCI の後継で，ソフトウェアからは同じ仕組みで扱えるため，まとめて PCI 機器と呼ぶ．OS はベンダー ID とデバイス ID で機器を識別し，PCI の電源管理（D0〜D3cold）で機器ごとに省電力状態を切り替える．Linux では `lspci` で一覧でき，`/sys/bus/pci/devices/` 配下に機器ごとのディレクトリが並ぶ．
+
+  - def: d3cold_allowed
+    description: |
+      PCI デバイスが D3cold に入ることを許すかどうかを決める sysfs のファイル．`/sys/bus/pci/devices/<アドレス>/d3cold_allowed` にあり，`1` で許可，`0` で禁止となる．`0` にするとそのデバイスはスリープ中も D3hot までしか下がらず，電源が残るので復帰時に応答できる．値は起動のたびにカーネルの既定値（`1`）へ戻る．
+
+  - def: NVMe (Non-Volatile Memory Express)
+    description: |
+      PCIe バスに直結した SSD を扱うための通信規格．SATA より高速で，OS からは PCI デバイスとして見えるため，PCI の電源状態（D0〜D3cold）の管理をそのまま受ける．MacBookPro13,1 の内蔵 SSD は Apple 独自の NVMe コントローラ（`Apple S3X NVMe`）を使っている．
+
+  - def: sysfs (/sys)
+    description: |
+      カーネル内部のデバイスやドライバの情報を，ファイルとして読み書きできるようにした仮想ファイルシステム．`/sys` にマウントされ，`cat` で現在値を読み，`echo 値 | sudo tee ファイル` で設定を変えられる．ディスク上の実体はないので，書き換えた値は再起動で消える．
+
+  - def: PCI アドレス (0000:01:00.0)
+    description: |
+      PCI デバイスの位置を「ドメイン:バス:デバイス.ファンクション」で表した番号．`lspci` では先頭のドメイン `0000:` を省いて `01:00.0` と表示される．機種や構成によって変わるので，`/sys/bus/pci/devices/` 配下のパスを書くときは自分の環境の `lspci` の結果に読み替える．
+
+  - def: lspci -nn
+    description: |
+      接続されている PCI デバイスを一覧表示するコマンド `lspci` に，ベンダー ID とデバイス ID を `[106b:2003]` の形で併記させるオプション．`106b` は Apple を表すベンダー ID で，ID で照合すると製品名の表記ゆれに左右されずに該当デバイスを特定できる．
+
+  - def: DMI (/sys/class/dmi/id/product_name)
+    description: |
+      ファームウェアが OS に渡す，機種名やメーカーなどのハードウェア情報（DMI/SMBIOS）．Linux では `/sys/class/dmi/id/` 配下に展開され，`product_name` を読むと Mac の機種 ID（`MacBookPro13,1` など）が得られる．既知の不具合情報と自分の機種を照合するときに使う．
+
+  - def: systemd-tmpfiles (/etc/tmpfiles.d)
+    description: |
+      起動時などに，設定ファイルの指示に従ってファイルやディレクトリの作成・削除・書き込みを行う systemd のツール．`/etc/tmpfiles.d/*.conf` に1行1指示で書き，`w パス - - - - 値` という行は「そのファイルが存在すれば値を書き込む」という意味になる．sysfs のように再起動で値が戻る設定を，起動のたびに書き直して永続化するのに使える．
+
+  - def: NVRAM / EFI 変数 (efivars)
+    description: |
+      ファームウェアが電源を切っても保持する設定値（NVRAM）のこと．UEFI 機では EFI 変数として管理され，Linux からは `/sys/firmware/efi/efivars/` 配下に「変数名-GUID」というファイル名で見える．ファイルの先頭4バイトは属性で，残りが値になる．書き換えるとファームウェアの動作が変わるので，対象のファイル名は必ずコピーして使う．
+
+  - def: StartupMute
+    description: |
+      Mac の起動音を鳴らすかどうかを決める NVRAM 変数．Apple の GUID `7c436110-ab2a-4bbb-a880-fe41995c9f82` に属し，値が `01` でミュート，`00` で鳴る．macOS 上の `nvram StartupMute=%01` に相当する操作を，Linux からは efivars のファイルへの書き込みで行う．
+
+  - def: chattr -i
+    description: |
+      ファイルから immutable（変更不可）属性を外すコマンド．efivarfs は誤操作を防ぐため，多くの EFI 変数ファイルに immutable 属性を付けており，そのままでは root でも書き込めない．書き換える直前に `chattr -i` で属性を外す．
+
+  - def: lsattr
+    description: |
+      ファイルに付いている拡張属性を表示するコマンド．出力に `i` が含まれていれば immutable（変更不可）属性が付いており，root でも書き込めない．`chattr` で属性を変える前後に，状態を確かめるのに使う．
+
+  - def: hexdump -C
+    description: |
+      ファイルの中身を1バイトずつ16進数で表示するコマンド `hexdump` の表示形式の1つ．左にオフセット，中央に16進数，右に ASCII 文字を並べる．EFI 変数のように文字ではなくバイト列で値を持つファイルを確かめるのに使い，`StartupMute` なら `07 00 00 00 01` の末尾が値となる．
+```
+
+:::
+
+References
+----------
+- [Dunedan/mbp-2016-linux（State of Linux on the MacBook Pro 2016 & 2017）](https://github.com/Dunedan/mbp-2016-linux)

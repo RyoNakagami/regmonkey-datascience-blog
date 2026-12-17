@@ -1,0 +1,47 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.6cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    lane/.style={font=\bfseries, text=navy, align=right, anchor=east},
+    step/.style={font=\footnotesize\bfseries, text=azureblue, inner sep=3pt},
+    note/.style={font=\footnotesize, text=darkgray, align=left},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- Ubuntu 稼働中（上段）
+  \node[block] (unlock) at (0,2.6)    {\texttt{chattr -i} で\\書き込み保護を外す};
+  \node[block] (write)  at (5.2,2.6)  {efivars のファイルに\\\texttt{07 00 00 00 01} を書く};
+  \node[note, anchor=west] at ([xshift=0.6cm]write.east) {efivarfs：EFI 変数を\\ファイルとして見せる仕組み};
+  % ---- NVRAM（中段）
+  \node[accent] (nv) at (5.2,0) {\texttt{StartupMute = 01}\\電源を切っても残る};
+  % ---- 次の電源投入（下段）
+  \node[block]  (on)   at (0,-2.6)    {電源投入};
+  \node[block]  (fw)   at (5.2,-2.6)  {ファームウェアが\\\texttt{StartupMute} を読む};
+  \node[accent] (mute) at (10.4,-2.6) {01 なので\\起動音を鳴らさない};
+  \node[block]  (boot) at (15.6,-2.6) {Ubuntu 起動};
+  % ---- 配線
+  \draw[wire] (unlock) -- (write);
+  \draw[wire] (write) -- node[step, right, pos=0.72] {1. ファームウェア経由で保存} (nv);
+  \draw[wire] (nv) -- node[step, right, pos=0.72] {2. 起動時に読む} (fw);
+  \draw[wire] (on) -- (fw);
+  \draw[wire] (fw) -- (mute);
+  \draw[wire] (mute) -- (boot);
+  % ---- レーン
+  \foreach \y in {1.3,-1.3} {\draw[lightgray] (-5.0,\y) -- (17.8,\y);}
+  \node[lane] at (-2.4,2.6)  {Ubuntu\\(稼働中)};
+  \node[lane] at (-2.4,0)    {NVRAM\\(本体内)};
+  \node[lane] at (-2.4,-2.6) {次の\\電源投入};
+  % ---- 脚注
+  \node[note, anchor=north west] at (-4.8,-3.7) {※ 起動音は OS より前にファームウェアが鳴らすので，Ubuntu の音量設定では止められない．変数が無い，または値が 00 のときは鳴る．};
+\end{tikzpicture}
