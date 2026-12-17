@@ -270,21 +270,24 @@ open target="":
     #   target  開くファイルの種類
     #             dictionary | dict    dictionary/dictionary.yml
     #             number | numbers     dictionary/magic_numbers.yml
+    #             ubuntu               dictionary/ubuntu_directory.yml
     #             faq                  FAQ/faq.qmd
     #
     # Examples:
     #   just open dict
     #   just open numbers
+    #   just open ubuntu
     #   just open faq
     set -euo pipefail
     case "{{target}}" in
       dictionary|dict) file="dictionary/dictionary.yml" ;;
       number|numbers)  file="dictionary/magic_numbers.yml" ;;
+      ubuntu)          file="dictionary/ubuntu_directory.yml" ;;
       faq)             file="FAQ/faq.qmd" ;;
       ""|-h|--help|help)
         exec "{{just_executable()}}" --justfile "{{justfile()}}" help open ;;
       *)
-        echo "error: unknown target: {{target}}（dictionary|dict|number|numbers|faq）" >&2
+        echo "error: unknown target: {{target}}（dictionary|dict|number|numbers|ubuntu|faq）" >&2
         exit 1 ;;
     esac
     path="{{justfile_directory()}}/$file"
