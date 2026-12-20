@@ -1,0 +1,66 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=0.9cm, minimum width=2.9cm, inner sep=4pt},
+    accent/.style={block, fill=paleskyblue},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- row 1: ソースの準備 ----
+  \node[block] (s1) at (0,0)  {\texttt{fetch}};
+  \node[block] (s2) at (4,0)  {\texttt{checksum}};
+  \node[block] (s3) at (8,0)  {\texttt{extract}};
+  \node[block] (s4) at (12,0) {\texttt{patch}};
+
+  % ---- row 2: ビルドと配置（左から右へ．Z の目線移動） ----
+  \node[accent] (s5) at (0,-4.8) {\texttt{configure / build}};
+  \node[block]  (s6) at (4,-4.8) {\texttt{install}};
+  \node[block]  (s7) at (8,-4.8) {\texttt{register}};
+
+  \foreach \n/\s/\t in {
+      s1/Step 1/配布元からソースを取得\\→ \texttt{/usr/ports/distfiles},
+      s2/Step 2/\texttt{distinfo} と照合し\\改ざん・破損を確認,
+      s3/Step 3/作業用の \texttt{work/} に\\ソースを展開,
+      s4/Step 4/\texttt{files/} の\\パッチを当てる,
+      s5/Step 5/手元の C コンパイラで\\この CPU 用にコンパイル,
+      s6/Step 6/\texttt{/usr/local} 以下に\\配置,
+      s7/Step 7/パッケージ DB に登録し\\\texttt{pkg} で管理できるようにする} {
+    \node[step, above=2mm of \n] (l-\n) {\s};
+    \node[note, below=2mm of \n] (n-\n) {\t};
+  }
+
+  % ---- zones ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(l-s1)(n-s1)(n-s2)(n-s3)(n-s4)(s1)(s4)] (z1) {};
+    \node[zone, fit=(l-s7)(n-s7)(n-s5)(n-s6)(s5)(s7)] (z2) {};
+  \end{scope}
+  \node[zlabel, anchor=south west] at ([xshift=0.3cm]z1.north west) {ソースの準備};
+  \node[zlabel, anchor=south west] at ([xshift=0.3cm]z2.north west) {ビルドと配置};
+
+  % ---- wires ----
+  \draw[wire] (s1) -- (s2);
+  \draw[wire] (s2) -- (s3);
+  \draw[wire] (s3) -- (s4);
+  % patch → configure / build：右へ出て，枠の間を左へ戻り，下段の左端から入る（Z）
+  \coordinate (gapR) at ([xshift=0.9cm]s4.east |- z1.south);
+  \coordinate (gapL) at ([xshift=-0.9cm]s5.west |- z1.south);
+  \draw[wire, rounded corners=6pt] (s4.east) -- ([xshift=0.9cm]s4.east)
+    -- ([yshift=-0.45cm]gapR) -- ([yshift=-0.45cm]gapL) |- (s5.west);
+  \draw[wire] (s5) -- (s6);
+  \draw[wire] (s6) -- (s7);
+
+  \node[font=\footnotesize, text=darkgray, anchor=north] at ([yshift=-0.3cm]z2.south) {\texttt{make install} の一言で Step 1〜7 が順に進む};
+\end{tikzpicture}

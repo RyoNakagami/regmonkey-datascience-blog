@@ -1,0 +1,415 @@
+---
+title: "FreeBSDのPortsからMacPorts, Homebrewまで"
+author: "Ryo Nakagami"
+date: "2026-12-19"
+date-modified: "2026-12-20"
+categories: [macos, Linux]
+lightbox: true
+language:
+  crossref-fig-title: "Figure"
+  crossref-fig-prefix: "Figure"
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- **受け継がれたもの**：FreeBSD Ports が始めた「ソフトごとのレシピを一か所（ツリー）に集め，コマンド1つで取得・ビルド・配置する」仕組みは，MacPorts にも Homebrew にも共通して残っている．変わったのはレシピの書き方だけで，Makefile（Ports）→ Tcl の Portfile（MacPorts）→ Ruby の Formula（Homebrew）となった
+- **変わったもの**：普段は手元でコンパイルせず，ビルド済みを入れる．CPU の違いは配布側が OS の版・CPU ごとにビルドして吸収する．FreeBSD 自身も今は `pkg` が主流
+
+:::
+
+![ports 系と Homebrew 系の流れ](figures/ports-lineage.svg){#fig-ports-lineage}
+
+## FreeBSD Ports：ソースを取得して手元でビルドする仕組み
+
+![Ports（ports tree）と，その中の1つの port の中身．](figures/port-and-ports.svg){#fig-port-and-ports}
+
+- @fig-port-and-ports のように，Ports は分野ごとのディレクトリの下にソフトごとの port を並べたツリー
+- 1つの port はそのソフト用のレシピファイルをまとめたディレクトリ
+
+::: {#def-.custom_problem .blog-custom-border}
+### port
+
+- アプリケーションをソースコードからコンパイルしてインストールする手順を自動化するファイルの集まりを port という
+- 中身は Makefile・`distinfo`・`files/`（パッチ）・`pkg-descr`・`pkg-plist` などのレシピだけで，ソースコード本体は含まない
+- ソースは `make` を実行したときに配布元から取得する
+
+:::
+
+[FreeBSD Handbook](https://docs.freebsd.org/en/books/handbook/ports/) の説明では，port はアプリケーションをソースからコンパイルする手順を自動化するファイルの集まりです．
+
+[CPU を含めたハードウェアの違いを吸収する]{.mini-section}
+
+**元来，ハードウェアごとにマシン語は違います．** プログラムを動かすには，CPU が直接実行できるマシン語にする必要があります．その命令の種類や形式（命令セット）は CPU の系統ごとに異なるため，同じソースコードでも，コンパイラが出力するマシン語は CPU ごとに別物になります．x86 向けにコンパイルしたバイナリは，arm64 などほかの CPU の上ではそのままでは動きません．
+
+**そのため，OS が同じでもハードウェアの違う機種にアプリを配るのは難しいことでした．** FreeBSD のような Unix 系 OS は複数の CPU の上で動きます．バイナリで配るなら，配布側は CPU の種類ごとに別々にビルドしたものを用意しなければなりません．機種ごとにライブラリの版やコンパイル時の設定も違い，配布側がすべての組み合わせを用意するのは現実的ではありませんでした．さらに，配布元のソースはそのままでは FreeBSD でコンパイルが通らないことも多く，利用者がそれぞれ手直ししてビルドしていました．
+
+**そこで登場したのが port という仕組みです．** port（移植）は，バイナリではなく「ビルドの手順（レシピ）」を配ります．ソースは配布元から取ってきて，FreeBSD 向けのパッチを当て，利用者の手元のコンパイラでそのマシンの CPU 用のマシン語にします．手順は CPU によらず共通なので，同じ port がどの機種でもそのまま使え，CPU の違いは手元のコンパイラが吸収します．なお，今は配布側が CPU ごとにビルドしておく `pkg` が主流になっています．
+
+### 1つの port に入っているもの
+
+port のディレクトリ（skeleton）に入っているのは**レシピだけ**で，ソフトのソースコード本体は含まれていません．たとえば `/usr/ports/ftp/wget/` には次のようなファイルが置かれています．
+
+| ファイル | 役割 |
+|---|---|
+| `Makefile` | どこからソースを取ってきて，どうコンパイルし，どこに配置するかを書いたもの |
+| `distinfo` | ダウンロードするファイルの名前とチェックサム |
+| `files/` | FreeBSD で動かすためのパッチや，ビルドに使う補助ファイル |
+| `pkg-descr` | ソフトの説明文 |
+| `pkg-plist` | インストールされるファイルの一覧．削除するときに何を消せばよいかをここから知る |
+: {tbl-colwidths="[25,75]"}
+
+
+### `cd` してから `make install` する流れ
+
+port を入れるときは，その port のディレクトリに移動して `make install` を実行します．
+
+```sh
+cd /usr/ports/ftp/wget
+make install clean
+```
+
+`make install` を打つと，次の段階が順に進みます（ビルド中の出力では，各段階が `===>` で表示されます）．
+
+1. **fetch**：配布元からソースのアーカイブを取ってきて，`/usr/ports/distfiles` に保存する
+2. **checksum**：`distinfo` のチェックサムと照合し，改ざんや破損がないか確かめる
+3. **extract**：port の作業用ディレクトリ（`work/`）にソースを展開する
+4. **patch**：`files/` のパッチを当てる
+5. **configure / build**：手元の C コンパイラで，そのマシンの CPU 用のネイティブコードにコンパイルする
+6. **install**：`/usr/local` 以下に配置する
+7. **register**：入れたファイルをパッケージのデータベースに登録し，`pkg` から管理できるようにする
+
+![`make install` で進む7つの段階．](figures/port-make-install-stages.svg){#fig-port-make-install-stages}
+
+足りない依存ライブラリがあれば，それも ports tree の該当する port から自動で先にビルドして入れます．最後の `clean` は `work/` を消す指定で，ディスクを節約し，次の更新で問題が起きにくくなります．
+
+### Portsとは
+
+::: {#def- .custom_problem .blog-custom-border}
+### Ports (Ports Collection)
+
+- FreeBSD で，port をソフトごとに `/usr/ports/分野/名前/` の形で並べたディレクトリツリー（ports tree）を Ports（Ports Collection）と呼ぶ
+- port のディレクトリで `make install` を実行すると，取得・検証・展開・パッチ・ビルド・インストールが順に進む
+- 公式のバイナリパッケージ（`pkg` で入れるもの）も同じ ports tree からビルドされる
+
+:::
+
+![FreeBSD の ports（上）と pkg（下）の流れ．](figures/freebsd-ports-flow.svg){#fig-freebsd-ports-flow}
+
+### 今の FreeBSD では pkg が主流
+
+@fig-freebsd-ports-flow のとおり，ports と pkg はどちらも同じ ports tree を元にしています．今の FreeBSD では，公式のビルドサーバーが ports tree からあらかじめビルドしたバイナリを `pkg` で入れるのが普通です．ダウンロードが小さく，コンパイルを待つ必要もないためです．Ports を使うのは，`make config` でオプションを変えたいときなどに限られます．．
+
+```sh
+# 更新が必要なものを確認（更新前に /usr/ports/UPDATING を読む）
+pkg version -l "<"
+
+# pkg でビルド済みを入れる（普段はこちら）
+pkg search wget
+pkg install wget
+pkg upgrade
+pkg delete wget && pkg autoremove
+```
+
+## Mac版 Portsとしての MacPorts
+
+- FreeBSD Ports の元の作者の一人である Jordan Hubbard らが，Apple 在籍中の 2002 年に OpenDarwin の一部として DarwinPorts を始めた
+- OpenDarwin が 2006 年に終わったのに合わせて，名前を MacPorts に変えている
+- コマンドの名前も `port` で，Ports の考え方がほぼそのまま入っている
+
+[Ports から引き継いだ点と，Mac に合わせて変えた点]{.mini-section}
+
+| 観点 | FreeBSD Ports | MacPorts |
+|---|---|---|
+| レシピ | Makefile | Tcl の Portfile（キーと値を並べて書く） |
+| ビルドの変更 | `make config` のオプション | variant（`+huge` のように付ける） |
+| 配置先 | `/usr/local` | `/opt/local`（macOS 本体や他のツールと分ける） |
+| 入れ方 | ソースビルド（今は pkg も） | ビルド済み archive があればそれを使い，無いときだけソースからビルド |
+| 依存関係 | ports 内で解決 | macOS に入っているライブラリを使わず，MacPorts が自分でビルドして `/opt/local` に揃える傾向が強い． |
+
+[MacPorts の基本コマンド]{.mini-section}
+
+```zsh
+# MacPorts 本体と ports tree を更新
+sudo port selfupdate
+
+# port を検索
+port search wget
+
+# 版・依存・variant などの詳細を表示
+port info wget
+
+# 使える variant を表示
+port variants vim
+
+# 入れる（ビルド済みが無ければソースからビルド）
+sudo port install wget
+
+# variant を指定して入れる
+sudo port install vim +huge
+
+# 必ずソースからビルドして入れる
+sudo port -s install wget
+
+# 更新が必要な port を表示
+port outdated
+
+# 更新が必要な port をまとめて更新
+sudo port upgrade outdated
+
+# 入っている port を表示
+port installed
+
+# 入ったファイルの一覧を表示
+port contents wget
+
+# 削除（依存して入った port は残る）
+sudo port uninstall wget
+
+# 古い版や不要なファイルを掃除
+sudo port reclaim
+```
+
+- MacPorts は `/opt/local` が root の持ち物なので，変更を伴う操作には `sudo` が要る
+- `/opt/local/bin` を `PATH` に入れて使う
+
+## ビルド済みBottleを提供するHomebrewへ
+
+::: {#def- .custom_problem .blog-custom-border}
+### Homebrew
+
+- Homebrew は 2009 年に Max Howell が作った，MacPorts より手軽さを重視したパッケージマネージャ．`brew` コマンドで操作する
+- レシピは Ruby で書き，CLI ツールやライブラリ用を Formula，GUI アプリ用を Cask と呼ぶ
+- ビルド済みのバイナリ（bottle）を入れるのが基本で，bottle が無いときだけ手元でソースからビルドする
+- 配置先（Apple Silicon は `/opt/homebrew`，Intel Mac は `/usr/local`）の所有者はインストールしたユーザー（グループは admin）とし，`sudo` を使わない
+
+:::
+
+[`/opt/homebrew` の確認]{.mini-section}
+
+`sudo` が要らない理由は，配置先のディレクトリの所有者と権限を見ると分かります．`ls -ld` はディレクトリの中身ではなく，ディレクトリそのものの情報を表示します．
+
+```zsh
+% ls -ld /opt/homebrew
+drwxr-xr-x 41 kirby admin 1312 Dec  9 11:07 /opt/homebrew
+```
+
+| 表示 | 意味 |
+|---|---|
+| `d` | ディレクトリである |
+| `kirby` | 所有者．Homebrew をインストールしたユーザー |
+| `admin` | グループ．macOS の管理者アカウントが入るグループ |
+
+所有者がインストールしたユーザー自身で，そのユーザーに書き込み権限（`w`）があるので，`brew install` は `sudo` なしで `/opt/homebrew` の下にファイルを置けます．一方，グループの admin には書き込み権限がないため，同じ Mac のほかの管理者ユーザーは中を読めても `brew install` はできません．Homebrew は1台の Mac を複数のユーザーで共有して使うことを想定しておらず，インストールしたユーザーだけが操作する前提です．`/opt/local` の所有者が root で，変更のたびに `sudo` が要る MacPorts とはここが違います．
+
+[Homebrewの流れ]{.mini-section}
+
+![Homebrew の Formula と Cask の流れ．](figures/homebrew-flow.svg){#fig-homebrew-flow}
+
+bottle は macOS の版と CPU（arm64／x86_64）ごとに Homebrew 側の CI がビルドしたものです．Ports が手元のコンパイラで吸収していた CPU の違いを，今は「配布側がそれぞれの環境向けにビルドしておく」形で吸収していると言えます．
+
+[Homebrew の用語]{.mini-section}
+
+| 用語 | 意味 | Ports でいうと |
+|---|---|---|
+| Formula | CLI ツールやライブラリのレシピ（Ruby） | Makefile |
+| bottle | ビルド済みのバイナリ | pkg のパッケージ |
+| Cellar／keg | `Cellar/名前/版` に版ごとに展開した実体 | （なし） |
+| tap | サードパーティのレシピ置き場．6.0 から明示的な信頼（trust）が必要 | 独自の ports 追加 |
+| Cask | GUI アプリ（.app）の配布元パッケージをそのまま入れる定義 | （なし） |
+
+[Homebrew の基本コマンド]{.mini-section}
+
+```zsh
+# Homebrew 本体をインストール
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+# Homebrew 本体とレシピ情報を更新
+brew update
+
+# Formula・Cask を検索
+brew search wget
+
+# 版・依存・bottle の有無などの詳細を表示
+brew info wget
+
+# 入れる（bottle が無ければソースからビルド）
+brew install wget
+
+# 必ずソースからビルドして入れる
+brew install --build-from-source wget
+
+# 更新が必要な Formula・Cask を表示
+brew outdated
+
+# 更新が必要なものをまとめて更新
+brew upgrade
+
+# 入っている Formula・Cask を表示
+brew list
+
+# 依存関係をツリーで表示
+brew deps --tree wget
+
+# 削除（依存して入ったものは残る）
+brew uninstall wget
+
+# 不要になった依存を削除
+brew autoremove
+
+# 古い版とキャッシュを掃除
+brew cleanup
+
+# 環境の問題を診断
+brew doctor
+
+# GUI アプリを入れる（Cask）
+brew install --cask visual-studio-code
+
+# サードパーティのレシピ置き場（tap）を追加
+brew tap 所有者/リポジトリ
+
+# 今の状態を Brewfile に書き出す
+brew bundle dump
+
+# Brewfile から一括で入れる
+brew bundle
+
+# 入っている Formula の脆弱性を確認（7.0〜）
+brew vulns
+```
+
+
+[MacPorts と Homebrew のどちらを使うか]{.mini-section}
+
+| 状況 | おすすめ | 理由 |
+|---|---|---|
+| Apple Silicon の Mac | Homebrew | 利用者が多く情報も多い．bottle がそろっていて速い |
+| 古い macOS を使う | MacPorts | 古い macOS への対応が広い．Homebrew 7.0 は macOS 10.15 の対応をやめた |
+| ビルドの中身を細かく変えたい | MacPorts | variant で選べる．Homebrew の公式 Formula はオプションをほぼ持たない |
+
+
+::: {.callout-note}
+### MacPorts と Homebrew 混ぜるな危険
+
+MacPorts と Homebrew は配置先が違うので同じ Mac に共存できますが，同じソフトが両方に入ると `PATH` の順で動くほうが決まり，混乱しやすくなります．どちらか一方を主に使うのがおすすめです．
+
+:::
+
+
+## Appendix: なぜ `apt-get install` と流れが違うのか {#appendix-apt}
+
+`apt-get install wget` にあたるのは，FreeBSD では Ports ではなく `pkg install wget` のほうです．Ports とは配っているものが違います．
+
+| | FreeBSD Ports | FreeBSD pkg | Debian／Ubuntu の apt |
+|---|---|---|---|
+| 配っているもの | レシピ（ソースは配布元から取得） | ビルド済みのパッケージ | ビルド済みの `.deb` |
+| 置き場所 | 手元の `/usr/ports` にツリーごと | リポジトリ（サーバー） | リポジトリ（サーバー） |
+| 入れ方 | レシピのディレクトリで `make install` | `pkg install 名前` | `apt-get install 名前` |
+| ビルドする場所 | 手元のマシン | FreeBSD のビルドサーバー | Debian／Ubuntu のビルドサーバー |
+
+apt や pkg は，サーバーにあるビルド済みパッケージを名前で指定して取ってくるので，コマンドに名前を渡す形になります．一方 Ports が配っているのはレシピそのもので，ports tree ごと手元のディスクに置かれています．レシピは Makefile なので，それを読んで実行する `make` がインストーラーの役を担います．そのため「パッケージ名を指定する」代わりに「レシピのあるディレクトリで `make` を実行する」形になります．
+
+手間がかかる代わりに，Handbook は Ports の利点として次を挙げています．
+
+- コンパイル時のオプションを変えられる（パッケージはなるべく多くの環境で動くよう，既定のオプションでビルドされる）
+- 使わない機能のための依存を減らせる
+- ライセンスの都合でバイナリを配れないソフトも入れられる
+- ソースを確かめてから入れられ，独自のパッチも当てられる
+
+Debian でも `apt-get source` でソースパッケージを取ってきて `dpkg-buildpackage` でビルドすれば，Ports に近い流れになります．Debian は「ビルド済みを配る」ほうを標準にし，FreeBSD は「レシピを配って手元でビルドする」ほうから始まった，という違いです．
+
+
+## Appendix: Launchpadはソースコードしか受け付けない
+
+::: {#def- .custom_problem .blog-custom-border}
+### Launchpad
+
+- Launchpad は，Canonical が運営する Ubuntu の開発基盤で，個人が Ubuntu 向けの `.deb` を配布できる PPA（Personal Package Archive）を提供している
+- PPA にアップロードできるのは**ソースパッケージだけ**で，バイナリ（`.deb`）を直接上げることはできない
+- アップロードされたソースから，Launchpad のビルドファームが Ubuntu の版（series）と CPU アーキテクチャごとにバイナリをビルドして配布する
+
+:::
+
+Launchpad の PPA も，Homebrew の bottle や FreeBSD の pkg と同じく「レシピ（`debian/` ディレクトリ）とソースを一か所に集め，配布側が環境ごとにビルドしておく」形をとっています．違いは，開発者が手元でビルドしたバイナリを受け付けない点です．公開されたソースから Launchpad のクリーンな環境でビルドするので，利用者は「配られているバイナリが公開されているソースから作られたもの」だと信頼できます．
+
+```zsh
+# 開発者側：ソースパッケージを作って GPG 署名し，PPA にアップロード
+debuild -S -sa
+dput ppa:所有者/ppa名 パッケージ_版_source.changes
+
+# 利用者側：PPA を追加してビルド済みの .deb を入れる
+sudo add-apt-repository ppa:所有者/ppa名
+sudo apt update
+sudo apt install パッケージ
+```
+
+ソースパッケージは `.dsc`・元のソースの tarball（`.orig.tar.*`）・`debian/` の差分（`.debian.tar.*`）・署名付きの `_source.changes` からなり，FreeBSD Ports でいう「配布元のソース＋Makefile＋パッチ」とほぼ同じ構成になっています．
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: pkg
+    description: |
+      FreeBSD のバイナリパッケージ管理ツール．公式のビルドサーバーが ports tree からあらかじめビルドしたパッケージを取得して入れる．`pkg install`・`pkg upgrade`・`pkg delete` などで操作し，今の FreeBSD ではソースから入れる Ports よりこちらが主流となっている．
+
+  - def: Portfile
+    description: |
+      MacPorts のレシピ．Tcl で書かれ，ソースの取得先・ハッシュ・依存関係・ビルド手順をキーと値を並べる形で記述する．FreeBSD Ports の Makefile にあたる．
+
+  - def: variant
+    description: |
+      MacPorts でビルドの中身を切り替える仕組み．`sudo port install vim +huge` のように `+名前` を付けて指定し，使える variant は `port variants` で確認できる．FreeBSD Ports の `make config` のオプションにあたる．
+
+  - def: Formula
+    description: |
+      Homebrew の CLI ツール・ライブラリ向けのレシピ．Ruby で書かれ，公式の Formula は homebrew-core にまとまっている．FreeBSD Ports の Makefile にあたる．
+
+  - def: bottle
+    description: |
+      Homebrew のビルド済みバイナリ．macOS の版と CPU（arm64／x86_64）ごとに Homebrew の CI がビルドして配布する．bottle が無いとき，または `--build-from-source` を付けたときだけ手元でソースからビルドする．
+
+  - def: Cellar / keg
+    description: |
+      Homebrew が入れたソフトの実体を置く場所．`Cellar/名前/版` のように版ごとのディレクトリ（keg）に展開し，そこから `bin` などへシンボリックリンクを張って使う．
+
+  - def: tap
+    description: |
+      Homebrew のサードパーティのレシピ置き場（git リポジトリ）．`brew tap 所有者/リポジトリ` で追加する．6.0 からは追加した tap を明示的に信頼（trust）する必要がある．
+
+  - def: Cask
+    description: |
+      Homebrew で GUI アプリ（.app）を入れるための定義．ソースからビルドせず，配布元が配っている `.dmg` や `.zip` をそのまま取得して配置する．`brew install --cask` で使う．
+
+  - def: Makefile
+    description: |
+      `make` コマンドが読む，ファイルの作り方を書いた設定ファイル．「どのファイル（ターゲット）を，どのファイルから（依存），どのコマンドで作るか」というルールを並べて書き，`make` は依存ファイルが更新されたターゲットだけを作り直す．MacPorts の Portfile や Homebrew の Formula は，この役割を Tcl や Ruby で書き直したものにあたる．
+
+  - def: レシピ (パッケージの定義ファイル)
+    description: |
+      ソフトを「どこから取ってきて，どう検証し，どうビルドして，どこに置くか」を書いた定義ファイルのこと．ソース本体は含まず，取得先・バージョン・チェックサム・依存関係・パッチ・ビルド手順などの手順書だけを持つ．
+```
+
+:::
+
+
+References
+----------
+- [FreeBSD Handbook: Chapter 4. Installing Applications: Packages and Ports](https://docs.freebsd.org/en/books/handbook/ports/)
+- [MacPorts History（MacPorts wiki）](https://trac.macports.org/wiki/MacPortsHistory)
+- [MacPorts（Wikipedia）](https://en.wikipedia.org/wiki/MacPorts)
+- [ports(7) HISTORY への MacPorts の追記（FreeBSD）](https://reviews-dev.freebsd.org/D49205)
+- [portsnap の廃止予定（freebsd-ports）](https://lists.freebsd.org/pipermail/freebsd-ports/2020-August/119158.html)
+- [Homebrew 6.0.0](https://brew.sh/2026/06/11/homebrew-6.0.0/)
+- [Homebrew 7.0.0](https://brew.sh/2026/09/13/homebrew-7.0.0/)
+- [Packaging/PPA/Uploading（Launchpad Help）](https://help.launchpad.net/Packaging/PPA/Uploading)
