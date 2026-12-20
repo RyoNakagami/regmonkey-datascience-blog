@@ -1,0 +1,59 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.4cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    card/.style={draw=navy, fill=white, rounded corners=3pt, align=center,
+                 minimum width=2.9cm, minimum height=1.1cm, inner sep=4pt, font=\footnotesize},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt, align=center},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    dot/.style={circle, fill=navy, inner sep=1.4pt},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- 主経路：4つの確認 ----
+  \node[block]  (s1) at (0, 0)    {名前解決\\\texttt{getent hosts}};
+  \node[block]  (s2) at (5.2, 0)  {疎通確認\\\texttt{ping}};
+  \node[accent, minimum width=3.8cm] (s3) at (10.6, 0) {ポート確認\\\texttt{nmap -Pn -p 5000}};
+  \node[block]  (s4) at (15.6, 0) {HTTP の応答\\\texttt{curl -v}};
+
+  \foreach \n/\s in {s1/Step 1（DNS）, s2/Step 2（IP）, s3/Step 3（ポート）, s4/Step 4（HTTP）} {
+    \node[step, above=2mm of \n] {\s};
+  }
+
+  \draw[wire] (s1) -- node[sig, above] {正しい IP} (s2);
+  \draw[wire] (s2) -- node[sig, above] {結果に\\よらず} (s3);
+  \draw[wire] (s3) -- node[sig, above] {\texttt{open}} (s4);
+
+  % ---- ping の注記 ----
+  \node[note] at (5.2, -1.65) {通らなくても\\落ちているとは限らない\\（ICMP の遮断）};
+
+  % ---- 分岐：次に見る場所 ----
+  \node[card] (c1) at (0, -3.3)    {DNS・\texttt{/etc/hosts}\\・VPN を確認};
+  \node[card] (cc) at (8.9, -3.3)  {サーバー上で\\\texttt{ss -tlnp}};
+  \node[card] (cf) at (12.3, -3.3) {FW・セキュリティ\\グループを確認};
+  \node[card] (c4) at (15.6, -3.3) {アプリ・TLS・\\プロキシの設定};
+
+  \draw[wire] (s1.south) -- (c1.north);
+  \node[sig, anchor=west] at (0.1, -1.6) {引けない／\\違う IP};
+
+  \node[dot] (split) at (10.6, -1.55) {};
+  \draw[draw=navy] (s3.south) -- (split);
+  \draw[wire] (split) -| (cc.north);
+  \draw[wire] (split) -| (cf.north);
+  \node[sig, anchor=east] at (8.85, -2.15) {\texttt{closed}};
+  \node[sig, anchor=west] at (12.35, -2.15) {\texttt{filtered}};
+
+  \draw[wire] (s4.south) -- (c4.north);
+  \node[sig, anchor=west] at (15.7, -1.6) {エラー\\応答};
+\end{tikzpicture}

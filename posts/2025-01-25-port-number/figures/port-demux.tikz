@@ -1,0 +1,53 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.0cm, minimum width=3.0cm, inner sep=4pt},
+    accent/.style={block, fill=paleskyblue},
+    idle/.style={block, draw=darkgray, fill=white, dashed},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    lab/.style={font=\footnotesize\ttfamily, text=navy, fill=white, inner sep=2pt},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- クライアント（左） ----
+  \node[block] (c1) at (0, 2.4)  {クライアント A\\ブラウザ};
+  \node[block] (c2) at (0, 0)    {クライアント B\\ブラウザ};
+  \node[block] (c3) at (0, -2.4) {クライアント A\\\texttt{ssh}};
+  \node[font=\bfseries, text=navy] at (0, 3.8) {クライアント};
+
+  % ---- サーバー（右）：IP アドレスは1つ ----
+  \draw[draw=paleskyblue, rounded corners=8pt, line width=1.2pt] (7.0, -4.9) rectangle (16.6, 3.9);
+  \node[font=\bfseries, text=navy, anchor=north west] at (7.2, 3.8) {サーバー \texttt{192.0.2.10}（IP アドレスは1つ）};
+
+  % OS の TCP 層
+  \draw[draw=navy, fill=lightgray!40, rounded corners=3pt] (7.6, -3.3) rectangle (9.6, 3.0);
+  \node[align=center, font=\footnotesize] at (8.6, 0.0) {OS\\（TCP 層）\\[2pt]宛先ポートで\\振り分け};
+
+  % プロセス
+  \node[accent] (p443)  at (13.9, 1.2)  {\texttt{nginx}\\\texttt{:443}};
+  \node[accent] (p22)   at (13.9, -2.4) {\texttt{sshd}\\\texttt{:22}};
+  \node[idle]   (p5432) at (13.9, -4.1) {\texttt{postgres} \texttt{:5432}};
+  \node[note, align=center] at (11.0, -4.1) {待ち受け中\\（接続なし）};
+
+  % ---- 接続：クライアント → OS ----
+  \draw[wire] (c1.east) -- node[lab, above] {198.51.100.7:52344 → :443} (7.6, 2.4);
+  \draw[wire] (c2.east) -- node[lab, above] {203.0.113.9:40001 → :443} (7.6, 0);
+  \draw[wire] (c3.east) -- node[lab, above] {198.51.100.7:52345 → :22} (7.6, -2.4);
+
+  % ---- OS → プロセス ----
+  \draw[wire] (9.6, 2.4)  -- (p443.west);
+  \draw[wire] (9.6, 0)    -- (p443.west);
+  \draw[wire] (9.6, -2.4) -- (p22.west);
+
+  % ---- 注記 ----
+  \node[note] at (3.4, -3.6) {送信元 IP ＋ 送信元ポートが違えば\\同じ \texttt{:443} 宛てでも別の接続};
+\end{tikzpicture}
