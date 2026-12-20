@@ -10,6 +10,12 @@ on:
 
 name: Publish regmonkey_datascience_blog
 
+# Serialize deploys: each run restores _site from gh-pages and pushes it back,
+# so two concurrent runs would overwrite each other's rendered pages.
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: false
+
 jobs:
   build-deploy:
     runs-on: ubuntu-latest
@@ -111,7 +117,15 @@ jobs:
             exit 0
           fi
 
-          BASE="${{ github.event.before }}"
+          # Prefer the source commit that produced the currently deployed site.
+          # This stays correct even if an intermediate run was skipped or
+          # cancelled (concurrency keeps only the newest pending run).
+          BASE=""
+          if [ -f _site/source-sha.txt ]; then
+            BASE="$(tr -d '[:space:]' < _site/source-sha.txt)"
+            if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then BASE=""; fi
+          fi
+          [ -z "$BASE" ] && BASE="${{ github.event.before }}"
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] \
               || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             BASE="HEAD~1"
@@ -184,6 +198,8 @@ jobs:
           mkdir -p _site/badges
           cp badges/posts.json _site/badges/posts.json
           cat _site/badges/posts.json
+          # Record which source commit this build corresponds to (diff base for next run)
+          echo "${{ github.sha }}" > _site/source-sha.txt
 
       # ── Save _freeze cache ──────────────────────────────────────────────────
       - name: Save _freeze cache
