@@ -10,7 +10,1019 @@
 <atom:link href="https://ryonakagami.github.io/regmonkey-datascience-blog/index.xml" rel="self" type="application/rss+xml"/>
 <description>日々の徒然勉強日記</description>
 <generator>quarto-1.11.9</generator>
-<lastBuildDate>Wed, 16 Dec 2026 00:00:00 GMT</lastBuildDate>
+<lastBuildDate>Sat, 19 Dec 2026 00:00:00 GMT</lastBuildDate>
+<item>
+  <title>FreeBSDのPortsからMacPorts, Homebrewまで</title>
+  <dc:creator>Ryo Nakagami</dc:creator>
+  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/</link>
+  <description><![CDATA[ 
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><strong>受け継がれたもの</strong>：FreeBSD Ports が始めた「ソフトごとのレシピを一か所（ツリー）に集め，コマンド1つで取得・ビルド・配置する」仕組みは，MacPorts にも Homebrew にも共通して残っている．変わったのはレシピの書き方だけで，Makefile（Ports）→ Tcl の Portfile（MacPorts）→ Ruby の Formula（Homebrew）となった</li>
+<li><strong>変わったもの</strong>：普段は手元でコンパイルせず，ビルド済みを入れる．CPU の違いは配布側が OS の版・CPU ごとにビルドして吸収する．FreeBSD 自身も今は <code>pkg</code> が主流</li>
+</ul>
+</div>
+</div>
+<div id="fig-ports-lineage" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-ports-lineage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/ports-lineage.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Figure&nbsp;1: ports 系と Homebrew 系の流れ"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/figures/ports-lineage.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ports-lineage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: ports 系と Homebrew 系の流れ
+</figcaption>
+</figure>
+</div>
+<section id="freebsd-portsソースを取得して手元でビルドする仕組み" class="level2">
+<h2 class="anchored" data-anchor-id="freebsd-portsソースを取得して手元でビルドする仕組み">FreeBSD Ports：ソースを取得して手元でビルドする仕組み</h2>
+<div id="fig-port-and-ports" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-port-and-ports-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/port-and-ports.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: Ports（ports tree）と，その中の1つの port の中身．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/figures/port-and-ports.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-port-and-ports-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Ports（ports tree）と，その中の1つの port の中身．
+</figcaption>
+</figure>
+</div>
+<ul>
+<li>Figure&nbsp;2 のように，Ports は分野ごとのディレクトリの下にソフトごとの port を並べたツリー</li>
+<li>1つの port はそのソフト用のレシピファイルをまとめたディレクトリ</li>
+</ul>
+<div id="def-.custom_problem" class="blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title">port</span></p>
+<ul>
+<li>アプリケーションをソースコードからコンパイルしてインストールする手順を自動化するファイルの集まりを port という</li>
+<li>中身は Makefile・<code>distinfo</code>・<code>files/</code>（パッチ）・<code>pkg-descr</code>・<code>pkg-plist</code> などのレシピだけで，ソースコード本体は含まない</li>
+<li>ソースは <code>make</code> を実行したときに配布元から取得する</li>
+</ul>
+</div>
+<p><a href="https://docs.freebsd.org/en/books/handbook/ports/">FreeBSD Handbook</a> の説明では，port はアプリケーションをソースからコンパイルする手順を自動化するファイルの集まりです．</p>
+<p><span class="mini-section">CPU を含めたハードウェアの違いを吸収する</span></p>
+<p><strong>元来，ハードウェアごとにマシン語は違います．</strong> プログラムを動かすには，CPU が直接実行できるマシン語にする必要があります．その命令の種類や形式（命令セット）は CPU の系統ごとに異なるため，同じソースコードでも，コンパイラが出力するマシン語は CPU ごとに別物になります．x86 向けにコンパイルしたバイナリは，arm64 などほかの CPU の上ではそのままでは動きません．</p>
+<p><strong>そのため，OS が同じでもハードウェアの違う機種にアプリを配るのは難しいことでした．</strong> FreeBSD のような Unix 系 OS は複数の CPU の上で動きます．バイナリで配るなら，配布側は CPU の種類ごとに別々にビルドしたものを用意しなければなりません．機種ごとにライブラリの版やコンパイル時の設定も違い，配布側がすべての組み合わせを用意するのは現実的ではありませんでした．さらに，配布元のソースはそのままでは FreeBSD でコンパイルが通らないことも多く，利用者がそれぞれ手直ししてビルドしていました．</p>
+<p><strong>そこで登場したのが port という仕組みです．</strong> port（移植）は，バイナリではなく「ビルドの手順（レシピ）」を配ります．ソースは配布元から取ってきて，FreeBSD 向けのパッチを当て，利用者の手元のコンパイラでそのマシンの CPU 用のマシン語にします．手順は CPU によらず共通なので，同じ port がどの機種でもそのまま使え，CPU の違いは手元のコンパイラが吸収します．なお，今は配布側が CPU ごとにビルドしておく <code>pkg</code> が主流になっています．</p>
+<section id="つの-port-に入っているもの" class="level3">
+<h3 class="anchored" data-anchor-id="つの-port-に入っているもの">1つの port に入っているもの</h3>
+<p>port のディレクトリ（skeleton）に入っているのは<strong>レシピだけ</strong>で，ソフトのソースコード本体は含まれていません．たとえば <code>/usr/ports/ftp/wget/</code> には次のようなファイルが置かれています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 75%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>ファイル</th>
+<th>役割</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Makefile</code></td>
+<td>どこからソースを取ってきて，どうコンパイルし，どこに配置するかを書いたもの</td>
+</tr>
+<tr class="even">
+<td><code>distinfo</code></td>
+<td>ダウンロードするファイルの名前とチェックサム</td>
+</tr>
+<tr class="odd">
+<td><code>files/</code></td>
+<td>FreeBSD で動かすためのパッチや，ビルドに使う補助ファイル</td>
+</tr>
+<tr class="even">
+<td><code>pkg-descr</code></td>
+<td>ソフトの説明文</td>
+</tr>
+<tr class="odd">
+<td><code>pkg-plist</code></td>
+<td>インストールされるファイルの一覧．削除するときに何を消せばよいかをここから知る</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="cd-してから-make-install-する流れ" class="level3">
+<h3 class="anchored" data-anchor-id="cd-してから-make-install-する流れ"><code>cd</code> してから <code>make install</code> する流れ</h3>
+<p>port を入れるときは，その port のディレクトリに移動して <code>make install</code> を実行します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="bu" style="color: null;
+background-color: null;
+font-style: inherit;">cd</span> /usr/ports/ftp/wget</span>
+<span id="cb1-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">make</span> install clean</span></code></pre></div></div>
+<p><code>make install</code> を打つと，次の段階が順に進みます（ビルド中の出力では，各段階が <code>===&gt;</code> で表示されます）．</p>
+<ol type="1">
+<li><strong>fetch</strong>：配布元からソースのアーカイブを取ってきて，<code>/usr/ports/distfiles</code> に保存する</li>
+<li><strong>checksum</strong>：<code>distinfo</code> のチェックサムと照合し，改ざんや破損がないか確かめる</li>
+<li><strong>extract</strong>：port の作業用ディレクトリ（<code>work/</code>）にソースを展開する</li>
+<li><strong>patch</strong>：<code>files/</code> のパッチを当てる</li>
+<li><strong>configure / build</strong>：手元の C コンパイラで，そのマシンの CPU 用のネイティブコードにコンパイルする</li>
+<li><strong>install</strong>：<code>/usr/local</code> 以下に配置する</li>
+<li><strong>register</strong>：入れたファイルをパッケージのデータベースに登録し，<code>pkg</code> から管理できるようにする</li>
+</ol>
+<div id="fig-port-make-install-stages" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-port-make-install-stages-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/port-make-install-stages.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;3: make install で進む7つの段階．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/figures/port-make-install-stages.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-port-make-install-stages-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: <code>make install</code> で進む7つの段階．
+</figcaption>
+</figure>
+</div>
+<p>足りない依存ライブラリがあれば，それも ports tree の該当する port から自動で先にビルドして入れます．最後の <code>clean</code> は <code>work/</code> を消す指定で，ディスクを節約し，次の更新で問題が起きにくくなります．</p>
+</section>
+<section id="portsとは" class="level3">
+<h3 class="anchored" data-anchor-id="portsとは">Portsとは</h3>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 2</strong></span> <span class="def-title">Ports (Ports Collection)</span></p>
+<ul>
+<li>FreeBSD で，port をソフトごとに <code>/usr/ports/分野/名前/</code> の形で並べたディレクトリツリー（ports tree）を Ports（Ports Collection）と呼ぶ</li>
+<li>port のディレクトリで <code>make install</code> を実行すると，取得・検証・展開・パッチ・ビルド・インストールが順に進む</li>
+<li>公式のバイナリパッケージ（<code>pkg</code> で入れるもの）も同じ ports tree からビルドされる</li>
+</ul>
+</div>
+<div id="fig-freebsd-ports-flow" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-freebsd-ports-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/freebsd-ports-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Figure&nbsp;4: FreeBSD の ports（上）と pkg（下）の流れ．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/figures/freebsd-ports-flow.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-freebsd-ports-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: FreeBSD の ports（上）と pkg（下）の流れ．
+</figcaption>
+</figure>
+</div>
+</section>
+<section id="今の-freebsd-では-pkg-が主流" class="level3">
+<h3 class="anchored" data-anchor-id="今の-freebsd-では-pkg-が主流">今の FreeBSD では pkg が主流</h3>
+<p>Figure&nbsp;4 のとおり，ports と pkg はどちらも同じ ports tree を元にしています．今の FreeBSD では，公式のビルドサーバーが ports tree からあらかじめビルドしたバイナリを <code>pkg</code> で入れるのが普通です．ダウンロードが小さく，コンパイルを待つ必要もないためです．Ports を使うのは，<code>make config</code> でオプションを変えたいときなどに限られます．．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 更新が必要なものを確認（更新前に /usr/ports/UPDATING を読む）</span></span>
+<span id="cb2-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> version <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-l</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"&lt;"</span></span>
+<span id="cb2-3"></span>
+<span id="cb2-4"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># pkg でビルド済みを入れる（普段はこちら）</span></span>
+<span id="cb2-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> search wget</span>
+<span id="cb2-6"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> install wget</span>
+<span id="cb2-7"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> upgrade</span>
+<span id="cb2-8"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> delete wget <span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">&amp;&amp;</span> <span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">pkg</span> autoremove</span></code></pre></div></div>
+</section>
+</section>
+<section id="mac版-portsとしての-macports" class="level2">
+<h2 class="anchored" data-anchor-id="mac版-portsとしての-macports">Mac版 Portsとしての MacPorts</h2>
+<ul>
+<li>FreeBSD Ports の元の作者の一人である Jordan Hubbard らが，Apple 在籍中の 2002 年に OpenDarwin の一部として DarwinPorts を始めた</li>
+<li>OpenDarwin が 2006 年に終わったのに合わせて，名前を MacPorts に変えている</li>
+<li>コマンドの名前も <code>port</code> で，Ports の考え方がほぼそのまま入っている</li>
+</ul>
+<p><span class="mini-section">Ports から引き継いだ点と，Mac に合わせて変えた点</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>観点</th>
+<th>FreeBSD Ports</th>
+<th>MacPorts</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>レシピ</td>
+<td>Makefile</td>
+<td>Tcl の Portfile（キーと値を並べて書く）</td>
+</tr>
+<tr class="even">
+<td>ビルドの変更</td>
+<td><code>make config</code> のオプション</td>
+<td>variant（<code>+huge</code> のように付ける）</td>
+</tr>
+<tr class="odd">
+<td>配置先</td>
+<td><code>/usr/local</code></td>
+<td><code>/opt/local</code>（macOS 本体や他のツールと分ける）</td>
+</tr>
+<tr class="even">
+<td>入れ方</td>
+<td>ソースビルド（今は pkg も）</td>
+<td>ビルド済み archive があればそれを使い，無いときだけソースからビルド</td>
+</tr>
+<tr class="odd">
+<td>依存関係</td>
+<td>ports 内で解決</td>
+<td>macOS に入っているライブラリを使わず，MacPorts が自分でビルドして <code>/opt/local</code> に揃える傾向が強い．</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">MacPorts の基本コマンド</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb3-1"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># MacPorts 本体と ports tree を更新</span></span>
+<span id="cb3-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port selfupdate</span>
+<span id="cb3-3"></span>
+<span id="cb3-4"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># port を検索</span></span>
+<span id="cb3-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> search wget</span>
+<span id="cb3-6"></span>
+<span id="cb3-7"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 版・依存・variant などの詳細を表示</span></span>
+<span id="cb3-8"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> info wget</span>
+<span id="cb3-9"></span>
+<span id="cb3-10"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 使える variant を表示</span></span>
+<span id="cb3-11"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> variants vim</span>
+<span id="cb3-12"></span>
+<span id="cb3-13"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入れる（ビルド済みが無ければソースからビルド）</span></span>
+<span id="cb3-14"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port install wget</span>
+<span id="cb3-15"></span>
+<span id="cb3-16"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># variant を指定して入れる</span></span>
+<span id="cb3-17"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port install vim +huge</span>
+<span id="cb3-18"></span>
+<span id="cb3-19"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 必ずソースからビルドして入れる</span></span>
+<span id="cb3-20"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-s</span> install wget</span>
+<span id="cb3-21"></span>
+<span id="cb3-22"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 更新が必要な port を表示</span></span>
+<span id="cb3-23"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> outdated</span>
+<span id="cb3-24"></span>
+<span id="cb3-25"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 更新が必要な port をまとめて更新</span></span>
+<span id="cb3-26"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port upgrade outdated</span>
+<span id="cb3-27"></span>
+<span id="cb3-28"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入っている port を表示</span></span>
+<span id="cb3-29"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> installed</span>
+<span id="cb3-30"></span>
+<span id="cb3-31"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入ったファイルの一覧を表示</span></span>
+<span id="cb3-32"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">port</span> contents wget</span>
+<span id="cb3-33"></span>
+<span id="cb3-34"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 削除（依存して入った port は残る）</span></span>
+<span id="cb3-35"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port uninstall wget</span>
+<span id="cb3-36"></span>
+<span id="cb3-37"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 古い版や不要なファイルを掃除</span></span>
+<span id="cb3-38"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> port reclaim</span></code></pre></div></div>
+<ul>
+<li>MacPorts は <code>/opt/local</code> が root の持ち物なので，変更を伴う操作には <code>sudo</code> が要る</li>
+<li><code>/opt/local/bin</code> を <code>PATH</code> に入れて使う</li>
+</ul>
+</section>
+<section id="ビルド済みbottleを提供するhomebrewへ" class="level2">
+<h2 class="anchored" data-anchor-id="ビルド済みbottleを提供するhomebrewへ">ビルド済みBottleを提供するHomebrewへ</h2>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 3</strong></span> <span class="def-title">Homebrew</span></p>
+<ul>
+<li>Homebrew は 2009 年に Max Howell が作った，MacPorts より手軽さを重視したパッケージマネージャ．<code>brew</code> コマンドで操作する</li>
+<li>レシピは Ruby で書き，CLI ツールやライブラリ用を Formula，GUI アプリ用を Cask と呼ぶ</li>
+<li>ビルド済みのバイナリ（bottle）を入れるのが基本で，bottle が無いときだけ手元でソースからビルドする</li>
+<li>配置先（Apple Silicon は <code>/opt/homebrew</code>，Intel Mac は <code>/usr/local</code>）の所有者はインストールしたユーザー（グループは admin）とし，<code>sudo</code> を使わない</li>
+</ul>
+</div>
+<p><span class="mini-section"><code>/opt/homebrew</code> の確認</span></p>
+<p><code>sudo</code> が要らない理由は，配置先のディレクトリの所有者と権限を見ると分かります．<code>ls -ld</code> はディレクトリの中身ではなく，ディレクトリそのものの情報を表示します．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb4-1"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">%</span> ls <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-ld</span> /opt/homebrew</span>
+<span id="cb4-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">drwxr-xr-x</span> 41 kirby admin 1312 Dec  9 11:07 /opt/homebrew</span></code></pre></div></div>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>表示</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>d</code></td>
+<td>ディレクトリである</td>
+</tr>
+<tr class="even">
+<td><code>kirby</code></td>
+<td>所有者．Homebrew をインストールしたユーザー</td>
+</tr>
+<tr class="odd">
+<td><code>admin</code></td>
+<td>グループ．macOS の管理者アカウントが入るグループ</td>
+</tr>
+</tbody>
+</table>
+<p>所有者がインストールしたユーザー自身で，そのユーザーに書き込み権限（<code>w</code>）があるので，<code>brew install</code> は <code>sudo</code> なしで <code>/opt/homebrew</code> の下にファイルを置けます．一方，グループの admin には書き込み権限がないため，同じ Mac のほかの管理者ユーザーは中を読めても <code>brew install</code> はできません．Homebrew は1台の Mac を複数のユーザーで共有して使うことを想定しておらず，インストールしたユーザーだけが操作する前提です．<code>/opt/local</code> の所有者が root で，変更のたびに <code>sudo</code> が要る MacPorts とはここが違います．</p>
+<p><span class="mini-section">Homebrewの流れ</span></p>
+<div id="fig-homebrew-flow" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-homebrew-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/homebrew-flow.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="Figure&nbsp;5: Homebrew の Formula と Cask の流れ．"><img src="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/figures/homebrew-flow.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-homebrew-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Homebrew の Formula と Cask の流れ．
+</figcaption>
+</figure>
+</div>
+<p>bottle は macOS の版と CPU（arm64／x86_64）ごとに Homebrew 側の CI がビルドしたものです．Ports が手元のコンパイラで吸収していた CPU の違いを，今は「配布側がそれぞれの環境向けにビルドしておく」形で吸収していると言えます．</p>
+<p><span class="mini-section">Homebrew の用語</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>用語</th>
+<th>意味</th>
+<th>Ports でいうと</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Formula</td>
+<td>CLI ツールやライブラリのレシピ（Ruby）</td>
+<td>Makefile</td>
+</tr>
+<tr class="even">
+<td>bottle</td>
+<td>ビルド済みのバイナリ</td>
+<td>pkg のパッケージ</td>
+</tr>
+<tr class="odd">
+<td>Cellar／keg</td>
+<td><code>Cellar/名前/版</code> に版ごとに展開した実体</td>
+<td>（なし）</td>
+</tr>
+<tr class="even">
+<td>tap</td>
+<td>サードパーティのレシピ置き場．6.0 から明示的な信頼（trust）が必要</td>
+<td>独自の ports 追加</td>
+</tr>
+<tr class="odd">
+<td>Cask</td>
+<td>GUI アプリ（.app）の配布元パッケージをそのまま入れる定義</td>
+<td>（なし）</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">Homebrew の基本コマンド</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb5-1"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># Homebrew 本体をインストール</span></span>
+<span id="cb5-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">/bin/bash</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-c</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">$(</span><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">curl</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-fsSL</span> https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh<span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">)</span><span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"</span></span>
+<span id="cb5-3"></span>
+<span id="cb5-4"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># Homebrew 本体とレシピ情報を更新</span></span>
+<span id="cb5-5"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> update</span>
+<span id="cb5-6"></span>
+<span id="cb5-7"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># Formula・Cask を検索</span></span>
+<span id="cb5-8"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> search wget</span>
+<span id="cb5-9"></span>
+<span id="cb5-10"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 版・依存・bottle の有無などの詳細を表示</span></span>
+<span id="cb5-11"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> info wget</span>
+<span id="cb5-12"></span>
+<span id="cb5-13"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入れる（bottle が無ければソースからビルド）</span></span>
+<span id="cb5-14"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> install wget</span>
+<span id="cb5-15"></span>
+<span id="cb5-16"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 必ずソースからビルドして入れる</span></span>
+<span id="cb5-17"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> install <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--build-from-source</span> wget</span>
+<span id="cb5-18"></span>
+<span id="cb5-19"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 更新が必要な Formula・Cask を表示</span></span>
+<span id="cb5-20"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> outdated</span>
+<span id="cb5-21"></span>
+<span id="cb5-22"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 更新が必要なものをまとめて更新</span></span>
+<span id="cb5-23"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> upgrade</span>
+<span id="cb5-24"></span>
+<span id="cb5-25"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入っている Formula・Cask を表示</span></span>
+<span id="cb5-26"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> list</span>
+<span id="cb5-27"></span>
+<span id="cb5-28"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 依存関係をツリーで表示</span></span>
+<span id="cb5-29"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> deps <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--tree</span> wget</span>
+<span id="cb5-30"></span>
+<span id="cb5-31"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 削除（依存して入ったものは残る）</span></span>
+<span id="cb5-32"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> uninstall wget</span>
+<span id="cb5-33"></span>
+<span id="cb5-34"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 不要になった依存を削除</span></span>
+<span id="cb5-35"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> autoremove</span>
+<span id="cb5-36"></span>
+<span id="cb5-37"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 古い版とキャッシュを掃除</span></span>
+<span id="cb5-38"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> cleanup</span>
+<span id="cb5-39"></span>
+<span id="cb5-40"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 環境の問題を診断</span></span>
+<span id="cb5-41"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> doctor</span>
+<span id="cb5-42"></span>
+<span id="cb5-43"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># GUI アプリを入れる（Cask）</span></span>
+<span id="cb5-44"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> install <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">--cask</span> visual-studio-code</span>
+<span id="cb5-45"></span>
+<span id="cb5-46"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># サードパーティのレシピ置き場（tap）を追加</span></span>
+<span id="cb5-47"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> tap 所有者/リポジトリ</span>
+<span id="cb5-48"></span>
+<span id="cb5-49"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 今の状態を Brewfile に書き出す</span></span>
+<span id="cb5-50"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> bundle dump</span>
+<span id="cb5-51"></span>
+<span id="cb5-52"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># Brewfile から一括で入れる</span></span>
+<span id="cb5-53"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> bundle</span>
+<span id="cb5-54"></span>
+<span id="cb5-55"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 入っている Formula の脆弱性を確認（7.0〜）</span></span>
+<span id="cb5-56"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">brew</span> vulns</span></code></pre></div></div>
+<p><span class="mini-section">MacPorts と Homebrew のどちらを使うか</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>状況</th>
+<th>おすすめ</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Apple Silicon の Mac</td>
+<td>Homebrew</td>
+<td>利用者が多く情報も多い．bottle がそろっていて速い</td>
+</tr>
+<tr class="even">
+<td>古い macOS を使う</td>
+<td>MacPorts</td>
+<td>古い macOS への対応が広い．Homebrew 7.0 は macOS 10.15 の対応をやめた</td>
+</tr>
+<tr class="odd">
+<td>ビルドの中身を細かく変えたい</td>
+<td>MacPorts</td>
+<td>variant で選べる．Homebrew の公式 Formula はオプションをほぼ持たない</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>MacPorts と Homebrew 混ぜるな危険
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>MacPorts と Homebrew は配置先が違うので同じ Mac に共存できますが，同じソフトが両方に入ると <code>PATH</code> の順で動くほうが決まり，混乱しやすくなります．どちらか一方を主に使うのがおすすめです．</p>
+</div>
+</div>
+</section>
+<section id="appendix-apt" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-apt">Appendix: なぜ <code>apt-get install</code> と流れが違うのか</h2>
+<p><code>apt-get install wget</code> にあたるのは，FreeBSD では Ports ではなく <code>pkg install wget</code> のほうです．Ports とは配っているものが違います．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>FreeBSD Ports</th>
+<th>FreeBSD pkg</th>
+<th>Debian／Ubuntu の apt</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>配っているもの</td>
+<td>レシピ（ソースは配布元から取得）</td>
+<td>ビルド済みのパッケージ</td>
+<td>ビルド済みの <code>.deb</code></td>
+</tr>
+<tr class="even">
+<td>置き場所</td>
+<td>手元の <code>/usr/ports</code> にツリーごと</td>
+<td>リポジトリ（サーバー）</td>
+<td>リポジトリ（サーバー）</td>
+</tr>
+<tr class="odd">
+<td>入れ方</td>
+<td>レシピのディレクトリで <code>make install</code></td>
+<td><code>pkg install 名前</code></td>
+<td><code>apt-get install 名前</code></td>
+</tr>
+<tr class="even">
+<td>ビルドする場所</td>
+<td>手元のマシン</td>
+<td>FreeBSD のビルドサーバー</td>
+<td>Debian／Ubuntu のビルドサーバー</td>
+</tr>
+</tbody>
+</table>
+<p>apt や pkg は，サーバーにあるビルド済みパッケージを名前で指定して取ってくるので，コマンドに名前を渡す形になります．一方 Ports が配っているのはレシピそのもので，ports tree ごと手元のディスクに置かれています．レシピは Makefile なので，それを読んで実行する <code>make</code> がインストーラーの役を担います．そのため「パッケージ名を指定する」代わりに「レシピのあるディレクトリで <code>make</code> を実行する」形になります．</p>
+<p>手間がかかる代わりに，Handbook は Ports の利点として次を挙げています．</p>
+<ul>
+<li>コンパイル時のオプションを変えられる（パッケージはなるべく多くの環境で動くよう，既定のオプションでビルドされる）</li>
+<li>使わない機能のための依存を減らせる</li>
+<li>ライセンスの都合でバイナリを配れないソフトも入れられる</li>
+<li>ソースを確かめてから入れられ，独自のパッチも当てられる</li>
+</ul>
+<p>Debian でも <code>apt-get source</code> でソースパッケージを取ってきて <code>dpkg-buildpackage</code> でビルドすれば，Ports に近い流れになります．Debian は「ビルド済みを配る」ほうを標準にし，FreeBSD は「レシピを配って手元でビルドする」ほうから始まった，という違いです．</p>
+</section>
+<section id="appendix-launchpadはソースコードしか受け付けない" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-launchpadはソースコードしか受け付けない">Appendix: Launchpadはソースコードしか受け付けない</h2>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 4</strong></span> <span class="def-title">Launchpad</span></p>
+<ul>
+<li>Launchpad は，Canonical が運営する Ubuntu の開発基盤で，個人が Ubuntu 向けの <code>.deb</code> を配布できる PPA（Personal Package Archive）を提供している</li>
+<li>PPA にアップロードできるのは<strong>ソースパッケージだけ</strong>で，バイナリ（<code>.deb</code>）を直接上げることはできない</li>
+<li>アップロードされたソースから，Launchpad のビルドファームが Ubuntu の版（series）と CPU アーキテクチャごとにバイナリをビルドして配布する</li>
+</ul>
+</div>
+<p>Launchpad の PPA も，Homebrew の bottle や FreeBSD の pkg と同じく「レシピ（<code>debian/</code> ディレクトリ）とソースを一か所に集め，配布側が環境ごとにビルドしておく」形をとっています．違いは，開発者が手元でビルドしたバイナリを受け付けない点です．公開されたソースから Launchpad のクリーンな環境でビルドするので，利用者は「配られているバイナリが公開されているソースから作られたもの」だと信頼できます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb6-1"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 開発者側：ソースパッケージを作って GPG 署名し，PPA にアップロード</span></span>
+<span id="cb6-2"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">debuild</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-S</span> <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">-sa</span></span>
+<span id="cb6-3"><span class="ex" style="color: null;
+background-color: null;
+font-style: inherit;">dput</span> ppa:所有者/ppa名 パッケージ_版_source.changes</span>
+<span id="cb6-4"></span>
+<span id="cb6-5"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># 利用者側：PPA を追加してビルド済みの .deb を入れる</span></span>
+<span id="cb6-6"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> add-apt-repository ppa:所有者/ppa名</span>
+<span id="cb6-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> apt update</span>
+<span id="cb6-8"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sudo</span> apt install パッケージ</span></code></pre></div></div>
+<p>ソースパッケージは <code>.dsc</code>・元のソースの tarball（<code>.orig.tar.*</code>）・<code>debian/</code> の差分（<code>.debian.tar.*</code>）・署名付きの <code>_source.changes</code> からなり，FreeBSD Ports でいう「配布元のソース＋Makefile＋パッチ」とほぼ同じ構成になっています．</p>
+</section>
+<section id="用語集" class="level2">
+<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
+<div class="glossary-container">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb7-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span></span>
+<span id="cb7-2"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> pkg</span></span>
+<span id="cb7-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-4">      FreeBSD のバイナリパッケージ管理ツール．公式のビルドサーバーが ports tree からあらかじめビルドしたパッケージを取得して入れる．`pkg install`・`pkg upgrade`・`pkg delete` などで操作し，今の FreeBSD ではソースから入れる Ports よりこちらが主流となっている．</span>
+<span id="cb7-5"></span>
+<span id="cb7-6"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> Portfile</span></span>
+<span id="cb7-7"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-8">      MacPorts のレシピ．Tcl で書かれ，ソースの取得先・ハッシュ・依存関係・ビルド手順をキーと値を並べる形で記述する．FreeBSD Ports の Makefile にあたる．</span>
+<span id="cb7-9"></span>
+<span id="cb7-10"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> variant</span></span>
+<span id="cb7-11"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-12">      MacPorts でビルドの中身を切り替える仕組み．`sudo port install vim +huge` のように `+名前` を付けて指定し，使える variant は `port variants` で確認できる．FreeBSD Ports の `make config` のオプションにあたる．</span>
+<span id="cb7-13"></span>
+<span id="cb7-14"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> Formula</span></span>
+<span id="cb7-15"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-16">      Homebrew の CLI ツール・ライブラリ向けのレシピ．Ruby で書かれ，公式の Formula は homebrew-core にまとまっている．FreeBSD Ports の Makefile にあたる．</span>
+<span id="cb7-17"></span>
+<span id="cb7-18"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> bottle</span></span>
+<span id="cb7-19"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-20">      Homebrew のビルド済みバイナリ．macOS の版と CPU（arm64／x86_64）ごとに Homebrew の CI がビルドして配布する．bottle が無いとき，または `--build-from-source` を付けたときだけ手元でソースからビルドする．</span>
+<span id="cb7-21"></span>
+<span id="cb7-22"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> Cellar / keg</span></span>
+<span id="cb7-23"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-24">      Homebrew が入れたソフトの実体を置く場所．`Cellar/名前/版` のように版ごとのディレクトリ（keg）に展開し，そこから `bin` などへシンボリックリンクを張って使う．</span>
+<span id="cb7-25"></span>
+<span id="cb7-26"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> tap</span></span>
+<span id="cb7-27"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-28">      Homebrew のサードパーティのレシピ置き場（git リポジトリ）．`brew tap 所有者/リポジトリ` で追加する．6.0 からは追加した tap を明示的に信頼（trust）する必要がある．</span>
+<span id="cb7-29"></span>
+<span id="cb7-30"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> Cask</span></span>
+<span id="cb7-31"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-32">      Homebrew で GUI アプリ（.app）を入れるための定義．ソースからビルドせず，配布元が配っている `.dmg` や `.zip` をそのまま取得して配置する．`brew install --cask` で使う．</span>
+<span id="cb7-33"></span>
+<span id="cb7-34"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> Makefile</span></span>
+<span id="cb7-35"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-36">      `make` コマンドが読む，ファイルの作り方を書いた設定ファイル．「どのファイル（ターゲット）を，どのファイルから（依存），どのコマンドで作るか」というルールを並べて書き，`make` は依存ファイルが更新されたターゲットだけを作り直す．MacPorts の Portfile や Homebrew の Formula は，この役割を Tcl や Ruby で書き直したものにあたる．</span>
+<span id="cb7-37"></span>
+<span id="cb7-38"><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">-</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">:</span><span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;"> レシピ (パッケージの定義ファイル)</span></span>
+<span id="cb7-39"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">: </span><span class="ch" style="color: #20794D;
+background-color: null;
+font-style: inherit;">|</span></span>
+<span id="cb7-40">      ソフトを「どこから取ってきて，どう検証し，どうビルドして，どこに置くか」を書いた定義ファイルのこと．ソース本体は含まず，取得先・バージョン・チェックサム・依存関係・パッチ・ビルド手順などの手順書だけを持つ．</span></code></pre></div></div>
+</div>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://docs.freebsd.org/en/books/handbook/ports/">FreeBSD Handbook: Chapter 4. Installing Applications: Packages and Ports</a></li>
+<li><a href="https://trac.macports.org/wiki/MacPortsHistory">MacPorts History（MacPorts wiki）</a></li>
+<li><a href="https://en.wikipedia.org/wiki/MacPorts">MacPorts（Wikipedia）</a></li>
+<li><a href="https://reviews-dev.freebsd.org/D49205">ports(7) HISTORY への MacPorts の追記（FreeBSD）</a></li>
+<li><a href="https://lists.freebsd.org/pipermail/freebsd-ports/2020-August/119158.html">portsnap の廃止予定（freebsd-ports）</a></li>
+<li><a href="https://brew.sh/2026/06/11/homebrew-6.0.0/">Homebrew 6.0.0</a></li>
+<li><a href="https://brew.sh/2026/09/13/homebrew-7.0.0/">Homebrew 7.0.0</a></li>
+<li><a href="https://help.launchpad.net/Packaging/PPA/Uploading">Packaging/PPA/Uploading（Launchpad Help）</a></li>
+</ul>
+
+
+</section>
+
+ ]]></description>
+  <category>macos</category>
+  <category>Linux</category>
+  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-19-ports-package-manager/</guid>
+  <pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate>
+</item>
 <item>
   <title>Troubleshooting Ubuntu on a 2016 MacBook Pro</title>
   <dc:creator>Ryo Nakagami</dc:creator>
@@ -6440,1624 +7452,6 @@ font-style: inherit;">|</span></span>
   <category>python</category>
   <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-12-01-python-yaml-module-stub/</guid>
   <pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate>
-</item>
-<item>
-  <title>tr command: 1文字単位の置換・削除・圧縮</title>
-  <dc:creator>Ryo Nakagami</dc:creator>
-  <link>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-23-tr-command/</link>
-  <description><![CDATA[ 
-
-
-
-
-
-
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">ノート</span>TL;DRs
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li><code>tr</code> は標準入力の文字を <strong>1文字ずつ</strong> 置換（translate）・削除（<code>-d</code>）・圧縮（<code>-s</code>）して標準出力に書き出すコマンド</li>
-<li><code>tr</code> はファイル名を引数に取らない．ファイルを処理するときは <code>tr ... &lt; file</code> とリダイレクトするか，パイプでつなぐ</li>
-<li><code>tr 'abc' 'xyz'</code> は文字列 <code>abc</code> を <code>xyz</code> に置き換えるのではなく，<code>a→x</code>，<code>b→y</code>，<code>c→z</code> という文字の対応表を作って変換する</li>
-<li>データ前処理では，大文字小文字の統一（<code>tr '[:upper:]' '[:lower:]'</code>）と改行コードの変換（<code>tr -d '\r'</code>）が主な用途</li>
-<li>文字列や正規表現での置換，行単位の処理が必要なら <code>sed</code> を使う．文字の対応だけで済む処理は <code>tr</code> のほうが単純で速い</li>
-<li>GNU <code>tr</code> はバイト単位で動くので，日本語などのマルチバイト文字は扱えない</li>
-</ul>
-</div>
-</div>
-<section id="tr-commandとは" class="level2">
-<h2 class="anchored" data-anchor-id="tr-commandとは">tr commandとは</h2>
-<div id="def-tr" class="custom_problem blog-custom-border theorem definition">
-<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title"><code>tr</code> コマンド</span></p>
-<ul>
-<li><strong>標準入力から読んだ文字を置換・削除・圧縮して，標準出力に書き出す</strong> GNU coreutils のコマンド（translate の略）</li>
-<li>引数の <code>STRING1</code>，<code>STRING2</code> は文字の並び <code>ARRAY1</code>，<code>ARRAY2</code> を表し，この2つで「どの文字をどの文字にするか」を決める</li>
-<li>処理の単位は常に1文字．文字列や正規表現は扱わない</li>
-</ul>
-</div>
-<p><span class="mini-section">syntax</span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">[</span><span class="ss" style="color: #20794D;
-background-color: null;
-font-style: inherit;">OPTION</span><span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">]</span>... STRING1 <span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">[</span><span class="ss" style="color: #20794D;
-background-color: null;
-font-style: inherit;">STRING2</span><span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">]</span></span></code></pre></div></div>
-<ul>
-<li><code>STRING1</code> と <code>STRING2</code> の両方を与え，<code>-d</code> を付けないときに置換（translation）が行われる</li>
-<li><code>-d</code> を付けたときは <code>STRING1</code> に含まれる文字を削除する</li>
-<li><code>-s</code> による圧縮は，置換・削除の <strong>後</strong> に行われる</li>
-</ul>
-<p><span class="mini-section">入力は標準入力のみ</span></p>
-<p><code>sed</code> や <code>grep</code> と違い，<code>tr</code> は <strong>ファイル名を引数に取りません</strong>． ファイル名を渡すと <code>STRING2</code> の後ろの余分な引数とみなされ，エラーになります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span> users.csv</span>
-<span id="cb2-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">tr:</span> extra operand ‘users.csv’</span>
-<span id="cb2-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">Try</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'tr --help'</span> for more information.</span></code></pre></div></div>
-<p>ファイルを処理するときは，リダイレクトで標準入力につなぐか，パイプで渡します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># (1) 標準入力へのリダイレクト</span></span>
-<span id="cb3-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> users.csv</span>
-<span id="cb3-3"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">id</span>  name</span>
-<span id="cb3-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">1</span>   Alice</span>
-<span id="cb3-5"></span>
-<span id="cb3-6"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># (2) パイプ</span></span>
-<span id="cb3-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> cat users.csv <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span></span>
-<span id="cb3-8"></span>
-<span id="cb3-9"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># (3) 結果をファイルに保存（入力と同じファイルには書き戻せない）</span></span>
-<span id="cb3-10"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> users.csv <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> users.tsv</span></code></pre></div></div>
-<p><code>tr</code> にはファイルを直接書き換える <code>sed -i</code> のようなオプションもありません． <code>tr ... &lt; a.txt &gt; a.txt</code> と書くと，シェルが <code>tr</code> を起動する前に出力側の <code>a.txt</code> を空にしてしまうため，中身が消えます． 別のファイルに書き出してから <code>mv</code> で置き換えます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\r'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> data.csv <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> data.csv.tmp <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">&amp;&amp;</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">mv</span> data.csv.tmp data.csv</span></code></pre></div></div>
-</section>
-<section id="使い方" class="level2">
-<h2 class="anchored" data-anchor-id="使い方">使い方</h2>
-<p><span class="mini-section">オプション</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 20%">
-<col style="width: 25%">
-<col style="width: 55%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>短いオプション</th>
-<th>長いオプション</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>-d</code></td>
-<td><code>--delete</code></td>
-<td><code>ARRAY1</code> に含まれる文字を削除する（置換はしない）</td>
-</tr>
-<tr class="even">
-<td><code>-c</code>, <code>-C</code></td>
-<td><code>--complement</code></td>
-<td><code>ARRAY1</code> の補集合（<code>ARRAY1</code> に <strong>含まれない</strong> 文字すべて）を使う</td>
-</tr>
-<tr class="odd">
-<td><code>-s</code></td>
-<td><code>--squeeze-repeats</code></td>
-<td>最後に指定した <code>ARRAY</code> に含まれる文字が連続していたら，1文字にまとめる</td>
-</tr>
-<tr class="even">
-<td><code>-t</code></td>
-<td><code>--truncate-set1</code></td>
-<td>置換の前に，<code>ARRAY1</code> を <code>ARRAY2</code> の長さまで切り詰める</td>
-</tr>
-</tbody>
-</table>
-<section id="置換文字の対応表" class="level3">
-<h3 class="anchored" data-anchor-id="置換文字の対応表">置換：文字の対応表</h3>
-<p><code>tr STRING1 STRING2</code> は，<code>ARRAY1</code> の i 番目の文字を <code>ARRAY2</code> の i 番目の文字に変換します．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'hello world'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a-z'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'A-Z'</span></span>
-<span id="cb5-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">HELLO</span> WORLD</span>
-<span id="cb5-3"></span>
-<span id="cb5-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'path/to/file'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'/'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'_'</span></span>
-<span id="cb5-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">path_to_file</span></span>
-<span id="cb5-6"></span>
-<span id="cb5-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a b c'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">' '</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span></span>
-<span id="cb5-8"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">a</span></span>
-<span id="cb5-9"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">b</span></span>
-<span id="cb5-10"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">c</span></span></code></pre></div></div>
-<p><span class="mini-section">区切り文字を改行に変えて1行ずつ表示する：<code>$PATH</code></span></p>
-<p>区切り文字を <code>\n</code> に置換すると，1行に詰め込まれた値を1行1項目に展開できます． よく使うのが，<code>:</code> 区切りの環境変数 <code>PATH</code> を読みやすくする使い方です．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
-background-color: null;
-font-style: inherit;">$PATH</span></span>
-<span id="cb6-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/home/user/.pyenv/shims:/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin</span></span>
-<span id="cb6-3"></span>
-<span id="cb6-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
-background-color: null;
-font-style: inherit;">$PATH</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">':'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span></span>
-<span id="cb6-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/home/user/.pyenv/shims</span></span>
-<span id="cb6-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/home/user/.local/bin</span></span>
-<span id="cb6-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/usr/local/bin</span></span>
-<span id="cb6-8"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/usr/bin</span></span>
-<span id="cb6-9"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">/bin</span></span></code></pre></div></div>
-<ul>
-<li>上の行ほど優先される．同名のコマンドがあれば，最初に見つかったディレクトリのものが実行される</li>
-<li>1行1項目になるので，<code>grep</code>・<code>nl</code>・<code>sort | uniq -d</code> などの行単位のコマンドにそのままつなげられる</li>
-</ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 優先順位を番号つきで表示</span></span>
-<span id="cb7-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
-background-color: null;
-font-style: inherit;">$PATH</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">':'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">nl</span></span>
-<span id="cb7-3"></span>
-<span id="cb7-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 重複して登録されているディレクトリを探す</span></span>
-<span id="cb7-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
-background-color: null;
-font-style: inherit;">$PATH</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">':'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sort</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">uniq</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span></span>
-<span id="cb7-6"></span>
-<span id="cb7-7"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># pyenv 関連のディレクトリが入っているか確認</span></span>
-<span id="cb7-8"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="va" style="color: #111111;
-background-color: null;
-font-style: inherit;">$PATH</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">':'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">grep</span> pyenv</span></code></pre></div></div>
-<p><span class="mini-section">ARRAY1 と ARRAY2 の長さが違うとき</span></p>
-<ul>
-<li><code>ARRAY2</code> が短い場合は，<code>ARRAY2</code> の最後の文字を繰り返して <code>ARRAY1</code> の長さまで伸ばす</li>
-<li><code>ARRAY2</code> が長い場合は，余った文字を無視する</li>
-<li><code>-t</code> を付けると，伸ばすのではなく <code>ARRAY1</code> のほうを <code>ARRAY2</code> の長さに切り詰める</li>
-</ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ARRAY2 = 'xy' は 'xyyyy' に伸ばされる</span></span>
-<span id="cb8-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'abcde'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'abcde'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'xy'</span></span>
-<span id="cb8-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">xyyyy</span></span>
-<span id="cb8-4"></span>
-<span id="cb8-5"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># -t：ARRAY1 が 'ab' に切り詰められ，c, d, e は変換されない</span></span>
-<span id="cb8-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'abcde'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-t</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'abcde'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'xy'</span></span>
-<span id="cb8-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">xycde</span></span></code></pre></div></div>
-</section>
-<section id="削除-d-と--c" class="level3">
-<h3 class="anchored" data-anchor-id="削除-d-と--c">削除：<code>-d</code> と <code>-c</code></h3>
-<p><code>-d</code> は <code>ARRAY1</code> の文字を取り除きます．<code>-c</code> と組み合わせると「<code>ARRAY1</code> 以外の文字を取り除く」，つまり指定した文字だけを残す動作になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 数字を削除</span></span>
-<span id="cb9-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a1b2c3'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'0-9'</span></span>
-<span id="cb9-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">abc</span></span>
-<span id="cb9-4"></span>
-<span id="cb9-5"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 数字以外を削除（数字だけ残す）</span></span>
-<span id="cb9-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a1b2c3'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-cd</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'0-9'</span></span>
-<span id="cb9-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">123</span></span></code></pre></div></div>
-<p><code>tr -cd</code> は <a href="../../posts/2025-11-28-generate-random-passwd/index.html#tr-コマンド">乱数生成シェルスクリプト</a> で，<code>/dev/urandom</code> のバイト列から数字だけを取り出すのに使ったパターンです．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-dc</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'0-9'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> /dev/urandom <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">head</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-c</span> 16</span></code></pre></div></div>
-</section>
-<section id="圧縮-s" class="level3">
-<h3 class="anchored" data-anchor-id="圧縮-s">圧縮：<code>-s</code></h3>
-<p><code>-s</code> は，同じ文字が連続している箇所を1文字にまとめます． 置換と組み合わせたときは，置換 <strong>後</strong> の文字（<code>ARRAY2</code>）が圧縮の対象になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'aaabbbccc'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-s</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a-c'</span></span>
-<span id="cb11-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">abc</span></span>
-<span id="cb11-3"></span>
-<span id="cb11-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 連続するスペース・タブを1つのスペースに</span></span>
-<span id="cb11-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> printf <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a\tb  c\n'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-s</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:blank:]'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">' '</span></span>
-<span id="cb11-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">a</span> b c</span>
-<span id="cb11-7"></span>
-<span id="cb11-8"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ',' を ';' に置換してから，連続する ';' を1つにまとめる</span></span>
-<span id="cb11-9"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a,,b,,,c'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-s</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">';'</span></span>
-<span id="cb11-10"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">a</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">;</span><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">b</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">;</span><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">c</span></span></code></pre></div></div>
-</section>
-<section id="array-の書き方" class="level3">
-<h3 class="anchored" data-anchor-id="array-の書き方">ARRAY の書き方</h3>
-<p><code>ARRAY</code> の中の文字はほとんどがそのままの文字を表しますが，次の書き方は特別な意味を持ちます．</p>
-<p><span class="mini-section">エスケープシーケンス</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>書き方</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>\NNN</code></td>
-<td>8進数 <code>NNN</code>（1〜3桁）で表される文字．例：<code>\015</code> は CR</td>
-</tr>
-<tr class="even">
-<td><code>\\</code></td>
-<td>バックスラッシュ</td>
-</tr>
-<tr class="odd">
-<td><code>\a</code></td>
-<td>ベル（BEL）</td>
-</tr>
-<tr class="even">
-<td><code>\b</code></td>
-<td>バックスペース</td>
-</tr>
-<tr class="odd">
-<td><code>\f</code></td>
-<td>フォームフィード</td>
-</tr>
-<tr class="even">
-<td><code>\n</code></td>
-<td>改行（LF）</td>
-</tr>
-<tr class="odd">
-<td><code>\r</code></td>
-<td>復帰（CR）</td>
-</tr>
-<tr class="even">
-<td><code>\t</code></td>
-<td>水平タブ</td>
-</tr>
-<tr class="odd">
-<td><code>\v</code></td>
-<td>垂直タブ</td>
-</tr>
-</tbody>
-</table>
-<p><span class="mini-section">範囲と繰り返し</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>書き方</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>CHAR1-CHAR2</code></td>
-<td><code>CHAR1</code> から <code>CHAR2</code> までの文字を昇順に並べたもの．例：<code>a-z</code>，<code>0-9</code></td>
-</tr>
-<tr class="even">
-<td><code>[CHAR*]</code></td>
-<td><code>ARRAY2</code> の中でのみ使える．<code>ARRAY1</code> の長さになるまで <code>CHAR</code> を繰り返す</td>
-</tr>
-<tr class="odd">
-<td><code>[CHAR*REPEAT]</code></td>
-<td><code>CHAR</code> を <code>REPEAT</code> 個並べる．<code>REPEAT</code> が <code>0</code> で始まる場合は8進数として読む</td>
-</tr>
-<tr class="even">
-<td><code>[=CHAR=]</code></td>
-<td><code>CHAR</code> と等価な文字すべて</td>
-</tr>
-</tbody>
-</table>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb12-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 小文字をすべて X に</span></span>
-<span id="cb12-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'hello'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a-z'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[X*]'</span></span>
-<span id="cb12-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">XXXXX</span></span></code></pre></div></div>
-<p><span class="mini-section">文字クラス</span></p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 25%">
-<col style="width: 75%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>書き方</th>
-<th>意味</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>[:alnum:]</code></td>
-<td>英字と数字</td>
-</tr>
-<tr class="even">
-<td><code>[:alpha:]</code></td>
-<td>英字</td>
-</tr>
-<tr class="odd">
-<td><code>[:digit:]</code></td>
-<td>数字</td>
-</tr>
-<tr class="even">
-<td><code>[:xdigit:]</code></td>
-<td>16進数の数字（<code>0-9a-fA-F</code>）</td>
-</tr>
-<tr class="odd">
-<td><code>[:lower:]</code></td>
-<td>小文字</td>
-</tr>
-<tr class="even">
-<td><code>[:upper:]</code></td>
-<td>大文字</td>
-</tr>
-<tr class="odd">
-<td><code>[:blank:]</code></td>
-<td>水平方向の空白（スペースとタブ）</td>
-</tr>
-<tr class="even">
-<td><code>[:space:]</code></td>
-<td>水平・垂直方向の空白（スペース，タブ，改行，CR など）</td>
-</tr>
-<tr class="odd">
-<td><code>[:punct:]</code></td>
-<td>記号</td>
-</tr>
-<tr class="even">
-<td><code>[:cntrl:]</code></td>
-<td>制御文字</td>
-</tr>
-<tr class="odd">
-<td><code>[:print:]</code></td>
-<td>表示可能な文字（スペースを含む）</td>
-</tr>
-<tr class="even">
-<td><code>[:graph:]</code></td>
-<td>表示可能な文字（スペースを含まない）</td>
-</tr>
-</tbody>
-</table>
-<p>文字クラスがどの順で展開されるかは決まっていません． そのため，置換で <code>ARRAY2</code> に書ける文字クラスは，大文字小文字変換のための <code>[:lower:]</code> と <code>[:upper:]</code> の組だけです．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb13-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'Hello World'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:upper:]'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:lower:]'</span></span>
-<span id="cb13-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">hello</span> world</span>
-<span id="cb13-3"></span>
-<span id="cb13-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ARRAY1 と ARRAY2 が対応していない組み合わせはエラー</span></span>
-<span id="cb13-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'abc'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a-z'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:upper:]'</span></span>
-<span id="cb13-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">tr:</span> misaligned <span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">[</span><span class="ss" style="color: #20794D;
-background-color: null;
-font-style: inherit;">:upper:</span><span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">]</span> and/or <span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">[</span><span class="ss" style="color: #20794D;
-background-color: null;
-font-style: inherit;">:lower:</span><span class="pp" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">]</span> construct</span></code></pre></div></div>
-</section>
-</section>
-<section id="データサイエンス前処理での使い方" class="level2">
-<h2 class="anchored" data-anchor-id="データサイエンス前処理での使い方">データサイエンス前処理での使い方</h2>
-<p>CSV やログを pandas や DuckDB で読み込む前に，シェルでまとめて整形しておきたい場面があります． <code>tr</code> が役に立つのは，主に大文字小文字の統一と改行コードの変換です．</p>
-<section id="大文字小文字の変換" class="level3">
-<h3 class="anchored" data-anchor-id="大文字小文字の変換">大文字小文字の変換</h3>
-<p>カラム名やカテゴリ値の表記ゆれ（<code>Tokyo</code> / <code>TOKYO</code> / <code>tokyo</code>）は，集計や結合のキーが一致しない原因になります． <code>[:upper:]</code> と <code>[:lower:]</code> の組で小文字にそろえます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ファイル全体を小文字に</span></span>
-<span id="cb14-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:upper:]'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:lower:]'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> raw.csv <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> lower.csv</span>
-<span id="cb14-3"></span>
-<span id="cb14-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># ヘッダー行だけ取り出して，カラム名を小文字・空白なしで1行ずつ表示</span></span>
-<span id="cb14-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> printf <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'Name, AGE\nFoo, 30\n'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">head</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-1</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:upper:]'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:lower:]'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">' '</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span></span>
-<span id="cb14-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">name</span></span>
-<span id="cb14-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">age</span></span></code></pre></div></div>
-<p>ファイル全体に <code>tr</code> をかけると，カラム名だけでなく値も変換されます． ID やコードのように大文字小文字に意味がある列があるなら，ヘッダーだけ，または特定の列だけを対象にできる <code>sed</code> や <code>awk</code>，pandas 側の処理を選びます．</p>
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">警告</span>マルチバイト文字は扱えない
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>GNU <code>tr</code>（coreutils 9.4）は入力を <strong>バイト単位</strong> で処理します． UTF-8 では <code>É</code> や <code>ん</code> が複数バイトで表されるため，次のような問題が起こります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># アクセント付きの大文字は小文字にならない</span></span>
-<span id="cb15-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'Éclair'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:upper:]'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'[:lower:]'</span></span>
-<span id="cb15-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">Éclair</span></span>
-<span id="cb15-4"></span>
-<span id="cb15-5"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 日本語を ARRAY に書くと，バイト単位の対応表になり文字化けする</span></span>
-<span id="cb15-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'こんにちは'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'ん'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'n'</span></span>
-<span id="cb15-7"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">n�nnnnn��n��n��</span></span></code></pre></div></div>
-<p><code>ん</code> は3バイトなので，<code>ARRAY1</code> は3つのバイト，<code>ARRAY2</code> は <code>n</code> を繰り返して3つに伸ばされ，<code>こ</code> や <code>に</code> に含まれる同じバイトまで <code>n</code> に変換されてしまいます． 日本語を含むデータの置換や，アクセント付き文字の大文字小文字変換には <code>sed</code> などを使います．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb16-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'Éclair ÅNGSTRÖM'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sed</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'s/.*/\L&amp;/'</span></span>
-<span id="cb16-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">éclair</span> ångström</span></code></pre></div></div>
-</div>
-</div>
-</section>
-<section id="改行コードの変換" class="level3">
-<h3 class="anchored" data-anchor-id="改行コードの変換">改行コードの変換</h3>
-<p>改行コードは OS や出力元のツールによって異なります．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 15%">
-<col style="width: 20%">
-<col style="width: 20%">
-<col style="width: 45%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>改行コード</th>
-<th>バイト列</th>
-<th><code>tr</code> での書き方</th>
-<th>主な出どころ</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>LF</td>
-<td><code>0x0A</code></td>
-<td><code>\n</code></td>
-<td>Linux / macOS</td>
-</tr>
-<tr class="even">
-<td>CRLF</td>
-<td><code>0x0D 0x0A</code></td>
-<td><code>\r\n</code></td>
-<td>Windows（Excel で保存した CSV など）</td>
-</tr>
-<tr class="odd">
-<td>CR</td>
-<td><code>0x0D</code></td>
-<td><code>\r</code></td>
-<td>古い Mac OS（OS 9 以前），一部のレガシーシステム</td>
-</tr>
-</tbody>
-</table>
-<p>CRLF のファイルを Linux で扱うと，行末に <code>\r</code> が残ります． 最後の列の値が <code>30\r</code> のようになり，数値として読めない，文字列比較が一致しない，といった問題の原因になります． <code>\r</code> は画面に表示されないので，<code>od -c</code> でバイト列を表示するか，<code>grep -c $'\r'</code> で <code>\r</code> を含む行を数えて確認します． <code>file</code> コマンドも <code>with CRLF line terminators</code> と表示しますが，CSV と判定されたファイルではこの表示が出ないことがあります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb17-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> grep <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-c</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">$'</span><span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\r</span><span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'</span> win.csv</span>
-<span id="cb17-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">2</span></span>
-<span id="cb17-3"></span>
-<span id="cb17-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> od <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-c</span> win.csv</span>
-<span id="cb17-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">0000000</span>   i   d   ,   n   a   m   e  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\r</span>  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\n</span>   1   ,   A   l   i   c   e</span>
-<span id="cb17-6"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">0000020</span>  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\r</span>  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\n</span></span></code></pre></div></div>
-<p><span class="mini-section">CRLF → LF</span></p>
-<p><code>\r</code> を削除すれば，<code>\r\n</code> が <code>\n</code> になります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb18-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\r'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> win.csv <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> unix.csv</span>
-<span id="cb18-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> od <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-c</span> unix.csv</span>
-<span id="cb18-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">0000000</span>   i   d   ,   n   a   m   e  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\n</span>   1   ,   A   l   i   c   e  <span class="dt" style="color: #AD0000;
-background-color: null;
-font-style: inherit;">\n</span></span>
-<span id="cb18-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">0000020</span></span></code></pre></div></div>
-<p><code>tr -d '\r'</code> は行末以外の <code>\r</code> も削除します． 値の中に <code>\r</code> を含むデータで行末の <code>\r</code> だけを消したいなら <code>sed 's/\r$//'</code> を使います．</p>
-<p><span class="mini-section">CR → LF</span></p>
-<p>改行が CR だけのファイルは，<code>wc -l</code> で数えると 0 行になります（<code>wc -l</code> は LF の個数を数えるため）． <code>\r</code> を <code>\n</code> に置換すると行として扱えるようになります．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb19-1"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> wc <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-l</span> mac.txt</span>
-<span id="cb19-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">0</span> mac.txt</span>
-<span id="cb19-3"></span>
-<span id="cb19-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\r'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> mac.txt <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">wc</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-l</span></span>
-<span id="cb19-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">3</span></span></code></pre></div></div>
-<p><span class="mini-section">その他の前処理</span></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb20-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 区切り文字の変換：CSV → TSV</span></span>
-<span id="cb20-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> data.csv <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&gt;</span> data.tsv</span>
-<span id="cb20-3"></span>
-<span id="cb20-4"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># NUL 区切り（find -print0 などの出力）を改行区切りに</span></span>
-<span id="cb20-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> find . <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-name</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'*.csv'</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-print0</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\0'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\n'</span></span>
-<span id="cb20-6"></span>
-<span id="cb20-7"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 連続する空白を1つにまとめる</span></span>
-<span id="cb20-8"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> tr <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-s</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">' '</span> <span class="op" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;">&lt;</span> report.txt</span></code></pre></div></div>
-<p>CSV → TSV の変換は，値の中にカンマを含まない（<code>"Tokyo, Japan"</code> のようなクォートされたフィールドがない）場合に限ります． <code>tr</code> はクォートを解釈しないので，値の中のカンマもタブに変えてしまいます．</p>
-</section>
-</section>
-<section id="why-not-sed" class="level2">
-<h2 class="anchored" data-anchor-id="why-not-sed">why not sed</h2>
-<section id="はじめに" class="level3">
-<h3 class="anchored" data-anchor-id="はじめに">はじめに</h3>
-<p>ここまでの処理は，どれも <code>sed</code> でも書けます．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb21-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'a-z'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'A-Z'</span>        <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># sed 's/.*/\U&amp;/'</span></span>
-<span id="cb21-2"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\r'</span>            <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># sed 's/\r//g'</span></span>
-<span id="cb21-3"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">','</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'\t'</span>           <span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># sed 's/,/\t/g'</span></span></code></pre></div></div>
-<p>それでも <code>tr</code> を選ぶ理由は，処理が「文字と文字の対応」に限られるぶん，書き方が単純で，誤解の余地が少なく，速いことです． 逆に，<code>tr</code> で書けない処理を <code>tr</code> で無理に書こうとすると，意図しない変換を起こします． 2つのコマンドの動作の違いを押さえておくと，どちらを使うべきかを判断できます．</p>
-</section>
-<section id="動作の違い" class="level3">
-<h3 class="anchored" data-anchor-id="動作の違い">動作の違い</h3>
-<p><span class="mini-section">tr：1文字ずつ対応表を引く</span></p>
-<ul>
-<li>入力を改行で区切らず，ただのバイト列として先頭から読む</li>
-<li>1文字読むたびに，<code>ARRAY1</code> → <code>ARRAY2</code> の対応表を引いて変換・削除する</li>
-<li>前後の文字や，その文字が行のどこにあるかは考えない</li>
-</ul>
-<p><span class="mini-section">sed：1行ずつパターンを照合する</span></p>
-<ul>
-<li>入力を1行ずつ読み，パターンスペースに入れる</li>
-<li>パターンスペースに対して，<code>s/正規表現/置換文字列/</code> などのコマンドを順に適用する</li>
-<li>文字列や正規表現で照合でき，行番号やアドレスで処理する行を選べる</li>
-</ul>
-<p>違いがはっきり出るのは，複数文字の置換と削除です．</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22" style="background: #f1f3f5;"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb22-1"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 単語の置換：tr は文字ごとに変換してしまう</span></span>
-<span id="cb22-2"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'concat'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'cat'</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'dog'</span></span>
-<span id="cb22-3"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">dondog</span></span>
-<span id="cb22-4"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'concat'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sed</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'s/cat/dog/g'</span></span>
-<span id="cb22-5"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">condog</span></span>
-<span id="cb22-6"></span>
-<span id="cb22-7"><span class="co" style="color: #5E5E5E;
-background-color: null;
-font-style: inherit;"># 削除：tr は l と o をすべて消し，sed は "lo" という並びだけを消す</span></span>
-<span id="cb22-8"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'hello world'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">tr</span> <span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">-d</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'lo'</span></span>
-<span id="cb22-9"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">he</span> wrd</span>
-<span id="cb22-10"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">%</span> echo <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'hello world'</span> <span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">|</span> <span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">sed</span> <span class="st" style="color: #20794D;
-background-color: null;
-font-style: inherit;">'s/lo//g'</span></span>
-<span id="cb22-11"><span class="ex" style="color: null;
-background-color: null;
-font-style: inherit;">hel</span> world</span></code></pre></div></div>
-<p>なお，<code>sed</code> にも <code>tr</code> と同じ1文字対応の置換を行う <code>y</code> コマンドがあります（<code>sed 'y/abc/xyz/'</code>）． ただし範囲（<code>a-z</code>）や文字クラスは書けず，対応する文字をすべて列挙する必要があります．</p>
-<p><span class="mini-section">速度</span></p>
-<p>手元の環境（GNU coreutils 9.4 / GNU sed 4.9）で，84 MB・300 万行の CSV を変換した結果です．</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 20%">
-<col style="width: 40%">
-<col style="width: 40%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>処理</th>
-<th><code>tr</code></th>
-<th><code>sed</code></th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>大文字 → 小文字</td>
-<td><code>tr 'A-Z' 'a-z'</code>：約 0.04 秒</td>
-<td><code>sed 's/.*/\L&amp;/'</code>：約 2.6 秒</td>
-</tr>
-<tr class="even">
-<td>CR の削除</td>
-<td><code>tr -d '\r'</code>：約 0.07 秒</td>
-<td><code>sed 's/\r$//'</code>：約 0.14 秒</td>
-</tr>
-</tbody>
-</table>
-<p><code>tr</code> は対応表を引くだけなので，正規表現の照合を行う <code>sed</code> より速くなります． 大きなファイルに単純な文字変換をかけるときは，この差が効きます．</p>
-</section>
-<section id="tr-と-sed-の比較" class="level3">
-<h3 class="anchored" data-anchor-id="tr-と-sed-の比較">tr と sed の比較</h3>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 30%">
-<col style="width: 35%">
-<col style="width: 35%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>観点</th>
-<th><code>tr</code></th>
-<th><code>sed</code></th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>処理の単位</td>
-<td>1文字（1バイト）</td>
-<td>1行</td>
-</tr>
-<tr class="even">
-<td>照合の方法</td>
-<td>文字の対応表（<code>ARRAY1</code> → <code>ARRAY2</code>）</td>
-<td>正規表現</td>
-</tr>
-<tr class="odd">
-<td>複数文字の置換（<code>cat</code> → <code>dog</code>）</td>
-<td>できない（文字ごとに変換される）</td>
-<td>できる</td>
-</tr>
-<tr class="even">
-<td>位置の指定（行頭・行末など）</td>
-<td>できない</td>
-<td>できる（<code>^</code>，<code>$</code>）</td>
-</tr>
-<tr class="odd">
-<td>処理する行の選択</td>
-<td>できない（入力全体が対象）</td>
-<td>できる（行番号，アドレス，パターン）</td>
-</tr>
-<tr class="even">
-<td>改行文字そのものの置換・削除</td>
-<td>そのまま書ける（<code>tr '\n' ' '</code>）</td>
-<td>行単位で読むため工夫が必要</td>
-</tr>
-<tr class="odd">
-<td>連続文字の圧縮</td>
-<td><code>-s</code> で書ける</td>
-<td>正規表現で書く（<code>s/  */ /g</code>）</td>
-</tr>
-<tr class="even">
-<td>指定文字以外の削除</td>
-<td><code>-cd</code> で書ける</td>
-<td>否定の文字クラスで書く（<code>s/[^0-9]//g</code>）</td>
-</tr>
-<tr class="odd">
-<td>ファイルの指定</td>
-<td>できない（標準入力のみ）</td>
-<td>できる（<code>sed 's/a/b/' file</code>）</td>
-</tr>
-<tr class="even">
-<td>ファイルの上書き</td>
-<td>できない</td>
-<td><code>-i</code> でできる</td>
-</tr>
-<tr class="odd">
-<td>マルチバイト文字（UTF-8）</td>
-<td>扱えない（GNU 版）</td>
-<td>扱える（ロケールに従う）</td>
-</tr>
-<tr class="even">
-<td>速度</td>
-<td>速い</td>
-<td><code>tr</code> より遅い</td>
-</tr>
-</tbody>
-</table>
-<p>まとめると，</p>
-<ul>
-<li><strong>文字の対応だけで済む処理</strong>（大文字小文字の変換，改行コードの変換，特定の文字の削除・圧縮，区切り文字の置き換え）は <code>tr</code></li>
-<li><strong>文字列・正規表現・行の位置が関わる処理</strong>，ファイルを直接書き換えたいとき，日本語を含むデータは <code>sed</code></li>
-</ul>
-<p>と使い分けます．</p>
-</section>
-</section>
-<section id="用語集" class="level2">
-<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
-<div class="glossary-container">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23" style="background: #f1f3f5;"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb23-1"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">glossary</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span></span>
-<span id="cb23-2"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> GNU coreutils</span></span>
-<span id="cb23-3"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-4">      GNU プロジェクトが開発している，ファイル・テキスト・シェル操作の基本コマンドを集めたパッケージ．`ls`，`cp`，`mv`，`rm`，`cat`，`head`，`wc`，`tr`，`truncate` などを含み，ほとんどの Linux ディストリビューションに標準で入っている．macOS や FreeBSD に入っている同名のコマンドは BSD 由来の別の実装なので，オプションや挙動が異なることがある．`tr --version` の1行目に `tr (GNU coreutils) 9.4` と表示されれば GNU 版である．なお `sed` は GNU coreutils には含まれず，GNU sed という別のパッケージとして配布されている．</span>
-<span id="cb23-5"></span>
-<span id="cb23-6"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> リダイレクト（redirection）</span></span>
-<span id="cb23-7"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-8">      コマンドの標準入力・標準出力・標準エラー出力の接続先を，シェルが起動前に切り替える仕組み．`&lt; file` で標準入力を，`&gt; file` で標準出力をファイルにつなぐ．`&gt;` は起動前に出力先を空にするため，`tr ... &lt; a.txt &gt; a.txt` のように入力と出力に同じファイルを指定すると中身が消える．</span>
-<span id="cb23-9"></span>
-<span id="cb23-10"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> 文字クラス（character class）</span></span>
-<span id="cb23-11"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-12">      `[:upper:]` や `[:digit:]` のように，文字の種類を名前で指定する書き方．POSIX で定義されている．どの文字が含まれるかはロケールで決まる．`tr` では，置換の `ARRAY2` に書けるのは `[:lower:]` と `[:upper:]` の組み合わせだけである．</span>
-<span id="cb23-13"></span>
-<span id="cb23-14"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> 補集合（complement）</span></span>
-<span id="cb23-15"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-16">      ある集合に含まれない要素全体の集合．`tr -c` は `ARRAY1` に含まれない文字すべてを対象にする．`tr -cd '0-9'` は「数字以外をすべて削除」，つまり数字だけを残す．</span>
-<span id="cb23-17"></span>
-<span id="cb23-18"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> 改行コード（newline）</span></span>
-<span id="cb23-19"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-20">      テキストの行の区切りを表す制御文字．Linux / macOS は LF（`\n`，`0x0A`），Windows は CRLF（`\r\n`，`0x0D 0x0A`），古い Mac OS は CR（`\r`，`0x0D`）を使う．CRLF のファイルを Linux で扱うと行末に `\r` が残る．</span>
-<span id="cb23-21"></span>
-<span id="cb23-22"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> CR（carriage return）</span></span>
-<span id="cb23-23"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-24">      復帰を表す制御文字（`\r`，`0x0D`，8進数で `\015`）．タイプライターで印字位置を行頭に戻す動作に由来する．画面には表示されないため，ファイルに含まれているかは `od -c` や `grep -c $'\r'` で確かめる．</span>
-<span id="cb23-25"></span>
-<span id="cb23-26"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> LF（line feed）</span></span>
-<span id="cb23-27"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-28">      改行を表す制御文字（`\n`，`0x0A`，8進数で `\012`）．Unix 系 OS ではこの1文字で行の終わりを表す．`wc -l` は LF の個数を行数として数える．</span>
-<span id="cb23-29"></span>
-<span id="cb23-30"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> マルチバイト文字（multibyte character）</span></span>
-<span id="cb23-31"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-32">      1文字を複数バイトで表す文字．UTF-8 では ASCII 文字が1バイト，アクセント付きのラテン文字が2バイト，日本語の多くが3バイトになる．GNU `tr` はバイト単位で処理するため，マルチバイト文字の置換・削除・大文字小文字変換を正しく扱えない．</span>
-<span id="cb23-33"></span>
-<span id="cb23-34"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> ロケール（locale）</span></span>
-<span id="cb23-35"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-36">      言語や地域に応じた文字の分類，並び順，表記などの設定．`LANG` や `LC_ALL` などの環境変数で指定する．`LC_ALL=C` にすると，1バイトを1文字として扱う C ロケールになる．`tr` の man ページは，`tr` を安全に使えるのは C ロケールのような1バイト1文字のロケールに限ると記している．</span>
-<span id="cb23-37"></span>
-<span id="cb23-38"><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;">  </span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">-</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> </span><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">def</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">:</span><span class="at" style="color: #657422;
-background-color: null;
-font-style: inherit;"> パターンスペース（pattern space）</span></span>
-<span id="cb23-39"><span class="fu" style="color: #4758AB;
-background-color: null;
-font-style: inherit;">    description</span><span class="kw" style="color: #003B4F;
-background-color: null;
-font-weight: bold;
-font-style: inherit;">: </span><span class="ch" style="color: #20794D;
-background-color: null;
-font-style: inherit;">|</span></span>
-<span id="cb23-40">      `sed` が処理中の1行を保持しておくバッファ．`sed` は1行読むたびにパターンスペースに入れ，スクリプトのコマンドを適用してから出力する．行末の改行はパターンスペースに含まれないため，`sed` で改行そのものを置換するには工夫が必要になる．</span></code></pre></div></div>
-</div>
-</section>
-<section id="references" class="level2">
-<h2 class="anchored" data-anchor-id="references">References</h2>
-<ul>
-<li><a href="https://www.gnu.org/software/coreutils/manual/html_node/tr-invocation.html">GNU Coreutils &gt; tr invocation</a></li>
-<li><a href="https://www.gnu.org/software/sed/manual/sed.html">GNU sed manual</a></li>
-<li><a href="../../posts/2025-11-28-generate-random-passwd/index.html">乱数生成シェルスクリプト</a></li>
-</ul>
-
-
-</section>
-
- ]]></description>
-  <category>Linux</category>
-  <category>shell</category>
-  <guid>https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2026-11-23-tr-command/</guid>
-  <pubDate>Mon, 23 Nov 2026 00:00:00 GMT</pubDate>
 </item>
 </channel>
 </rss>

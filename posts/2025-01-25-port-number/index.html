@@ -1,0 +1,1989 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ja" xml:lang="ja"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Ryo Nakagami">
+<meta name="dcterms.date" content="2025-01-25">
+
+<title>ポート番号とnmap – regmonkey datascience blog</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../img/favicon.ico" rel="icon">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-3218d7d29a29f08bc4fdf3802c3e3ca5.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-c3a8ecf27af81f5ffbc202af23e776b2.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../../site_libs/bootstrap/bootstrap-dark-95226e26da5f5c9d1d86be21d03145a8.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../../site_libs/bootstrap/bootstrap-c3a8ecf27af81f5ffbc202af23e776b2.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<script src="../../site_libs/quarto-contrib/pseudocode-2.4.1/pseudocode.min.js"></script>
+<link href="../../site_libs/quarto-contrib/pseudocode-2.4.1/pseudocode.min.css" rel="stylesheet">
+<script src="../../site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="../../site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="../../site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "一致なし",
+    "search-matching-documents-text": "一致した文書",
+    "search-copy-link-title": "検索へのリンクをコピー",
+    "search-hide-matches-text": "追加の検索結果を非表示",
+    "search-more-match-text": "追加の検索結果",
+    "search-more-matches-text": "追加の検索結果",
+    "search-clear-button-title": "消去",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "検索",
+    "search-label": "サーチ"
+  }
+}</script>
+<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-EX9H7GRLTH"></script>
+
+<script type="text/javascript">
+
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-EX9H7GRLTH', { 'anonymize_ip': true});
+</script>
+<style>
+
+      .quarto-title-block .quarto-title-banner h1,
+      .quarto-title-block .quarto-title-banner h2,
+      .quarto-title-block .quarto-title-banner h3,
+      .quarto-title-block .quarto-title-banner h4,
+      .quarto-title-block .quarto-title-banner h5,
+      .quarto-title-block .quarto-title-banner h6
+      {
+        color: #ffffff;
+      }
+
+      .quarto-title-block .quarto-title-banner {
+        color: #ffffff;
+      }
+</style>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+    new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+    j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+    'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+    })(window,document,'script','dataLayer','GTM-M27Z2BWG');</script>
+    <!-- End Google Tag Manager -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&amp;display=swap" rel="stylesheet">
+<script>
+    MathJax = {
+        tex: {
+            inlineMath: [['$','$'], ['\\(','\\)']],
+            displayMath: [['$$','$$'], ['\\[','\\]']],
+            processEscapes: true,
+            processEnvironments: true,
+            tags: 'all',
+        }
+    }
+</script>
+<!-- MathJax 本体は _quarto.yml の html-math-method.url で読み込む -->
+<link rel="stylesheet" href="../../js/regmonkey_glossary_generator/regmonkey_glossary_generator.css">
+<script type="text/javascript" src="../../js/regmonkey_glossary_generator/regmonkey_glossary_generator.js"></script>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+<meta property="og:title" content="ポート番号とnmap – regmonkey datascience blog">
+<meta property="og:description" content="日々の徒然勉強日記">
+<meta property="og:image" content="https://ryonakagami.github.io/regmonkey-datascience-blog/posts/2025-01-25-port-number/figures/ip-and-port.svg">
+<meta property="og:site_name" content="regmonkey datascience blog">
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">メインコンテンツにスキップ</a><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          toggle.setAttribute("aria-checked", alternate ? "true" : "false");
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+    }
+    // Hack to workaround the fact that safari doesn't
+    // properly recolor the scrollbar when toggling (#1455).
+    // Not run on load: stylesheets are set before first paint there, and
+    // scrolling would undo the scroll to a URL fragment (#14973).
+    // The one pixel nudge keeps the reader where they were.
+    const refreshSafariScrollbar = () => {
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        const scrollY = window.scrollY;
+        window.scrollTo(0, scrollY > 0 ? scrollY - 1 : 1);
+        setTimeout(() => {
+          window.scrollTo(0, scrollY);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = false;
+    const darkModeDefault = authorPrefersDark;
+      document.querySelector('link#quarto-text-highlighting-styles.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+      document.querySelector('link#quarto-bootstrap.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      refreshSafariScrollbar();
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top quarto-banner">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="ウェブサイト">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../../index.html">
+    <span class="navbar-title">Home</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="ナビゲーションを切り替える" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-bi-book" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+      <i class="bi bi-book" role="img">
+</i> 
+ <span class="menu-text"></span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-bi-book">    
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/statistics-for-regression-monkey/">
+ <span class="dropdown-text">Statistics Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/python-statisticalpackage-techniques/">
+ <span class="dropdown-text">Python package building Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/regmonkey_datavisualization/">
+ <span class="dropdown-text">Data Visualization Blog</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="https://ryonakagami.github.io/regmonkey-presentation/">
+ <span class="dropdown-text">Presentation Blog</span></a>
+  </li>  
+    </ul>
+  </li>
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../../link_list/link_table.html"> 
+<span class="menu-text">便利リンク集</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../dictionary/dict.html"> 
+<span class="menu-text">備忘録</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../FAQ/faq.html"> 
+<span class="menu-text">FAQ</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../../about.html"> 
+<span class="menu-text">About</span></a>
+  </li>  
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/RyoNakagami/regmonkey-datascience-blog"> <i class="bi bi-github" role="img">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+  <li class="nav-item compact">
+    <a class="nav-link" href="../../index.xml"> <i class="bi bi-rss" role="img">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+  <button type="button" role="switch" aria-checked="false" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="ダークモードの切り替え" aria-label="ダークモードの切り替え"><i class="bi"></i></button>
+</div>
+            <div id="quarto-search" class="" title="サーチ"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<header id="title-block-header" class="quarto-title-block default page-columns page-full">
+  <div class="quarto-title-banner page-columns page-full">
+    <div class="quarto-title column-body">
+      <h1 class="title">ポート番号とnmap</h1>
+                                <div class="quarto-categories">
+                <div class="quarto-category">network</div>
+              </div>
+                  </div>
+  </div>
+    
+  
+  <div class="quarto-title-meta">
+
+      <div>
+      <div class="quarto-title-meta-heading">作者</div>
+      <div class="quarto-title-meta-contents">
+               <p>Ryo Nakagami </p>
+            </div>
+    </div>
+      
+      <div>
+      <div class="quarto-title-meta-heading">公開</div>
+      <div class="quarto-title-meta-contents">
+        <p class="date">2025-01-25</p>
+      </div>
+    </div>
+    
+      <div>
+      <div class="quarto-title-meta-heading">更新日</div>
+      <div class="quarto-title-meta-contents">
+        <p class="date-modified">2026-12-20</p>
+      </div>
+    </div>
+      
+    </div>
+    
+  
+  </header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">目次</h2>
+   
+  <ul>
+  <li><a href="#ポート番号とは" id="toc-ポート番号とは" class="nav-link active" data-scroll-target="#ポート番号とは">ポート番号とは</a></li>
+  <li><a href="#ポート番号の意義通信の多重化と分離" id="toc-ポート番号の意義通信の多重化と分離" class="nav-link" data-scroll-target="#ポート番号の意義通信の多重化と分離">ポート番号の意義：通信の多重化と分離</a></li>
+  <li><a href="#well-known-ports" id="toc-well-known-ports" class="nav-link" data-scroll-target="#well-known-ports">well-known ports</a></li>
+  <li><a href="#nmap-コマンド" id="toc-nmap-コマンド" class="nav-link" data-scroll-target="#nmap-コマンド">nmap コマンド</a>
+  <ul class="collapse">
+  <li><a href="#まず-localhost-を調べる" id="toc-まず-localhost-を調べる" class="nav-link" data-scroll-target="#まず-localhost-を調べる">まず localhost を調べる</a></li>
+  <li><a href="#ポートの状態" id="toc-ポートの状態" class="nav-link" data-scroll-target="#ポートの状態">ポートの状態</a></li>
+  <li><a href="#service-列は番号から引いた名前" id="toc-service-列は番号から引いた名前" class="nav-link" data-scroll-target="#service-列は番号から引いた名前">SERVICE 列は番号から引いた名前</a></li>
+  </ul></li>
+  <li><a href="#nmap-はいつ使うのか" id="toc-nmap-はいつ使うのか" class="nav-link" data-scroll-target="#nmap-はいつ使うのか">nmap はいつ使うのか</a>
+  <ul class="collapse">
+  <li><a href="#web-サービスにつながらないとき" id="toc-web-サービスにつながらないとき" class="nav-link" data-scroll-target="#web-サービスにつながらないとき">Web サービスにつながらないとき</a></li>
+  </ul></li>
+  <li><a href="#appendix-帯域内in-band制御と帯域外out-of-band制御" id="toc-appendix-帯域内in-band制御と帯域外out-of-band制御" class="nav-link" data-scroll-target="#appendix-帯域内in-band制御と帯域外out-of-band制御">Appendix: 帯域内（in-band）制御と帯域外（out-of-band）制御</a>
+  <ul class="collapse">
+  <li><a href="#pros-and-cons" id="toc-pros-and-cons" class="nav-link" data-scroll-target="#pros-and-cons">Pros and Cons</a></li>
+  </ul></li>
+  <li><a href="#用語集" id="toc-用語集" class="nav-link" data-scroll-target="#用語集">📘 用語集</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references">References</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/RyoNakagami/regmonkey-datascience-blog/issues" class="toc-action"><i class="bi bi-github"></i>問題を報告</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content quarto-banner-title-block" id="quarto-document-content" tabindex="-1">
+
+
+
+
+
+
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>TL;DRs
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><strong>ポート番号</strong>：TCP/UDP のヘッダに入る 0〜65535 の番号．IP アドレスで届いたホストの中で，どのプロセス宛ての通信かを表す</li>
+<li><strong>意義</strong>：1つの IP アドレスの上で複数のアプリが同時に通信できる（多重化）．届いたパケットは OS が宛先ポートでアプリへ振り分ける（分離）</li>
+<li><strong>well-known ports</strong>：0〜1023 番．22 は SSH，443 は HTTPS のように IANA が割り当てた番号で，Linux では root 権限がないと待ち受けできない</li>
+<li><strong>nmap</strong>コマンド：ポートが <code>open</code>/<code>closed</code>/<code>filtered</code> のどの状態かを調べるコマンド（= ポートスキャナ）</li>
+</ul>
+</div>
+</div>
+<section id="ポート番号とは" class="level2">
+<h2 class="anchored" data-anchor-id="ポート番号とは">ポート番号とは</h2>
+<p>ネットワーク上のホストは IP アドレスで区別できますが，1台のホストの中では Web サーバー，SSH サーバー，データベースなど複数のプログラムが同時に動いています．IP アドレスだけでは「そのホストのどのプログラム宛てか」が決まりません．これを決めるのがポートとポート番号です．</p>
+<div id="fig-ip-and-port" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-ip-and-port-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/ip-and-port.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Figure&nbsp;1: IP アドレスでホストを，ポート番号でホストの中のプログラムを決める．"><img src="figures/ip-and-port.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ip-and-port-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: IP アドレスでホストを，ポート番号でホストの中のプログラムを決める．
+</figcaption>
+</figure>
+</div>
+<p><a href="#fig-ip-and-port" class="quarto-xref">Figure&nbsp;1</a> では，宛先 <code>192.0.2.10:22</code> のパケットは，まず IP アドレス <code>192.0.2.10</code> でネットワーク上のホストの1台に届きます．ホストの中には Web サーバー・SSH サーバー・データベースが動いていますが，ポート番号 22 の出入口に届いたので SSH サーバーが受け取ります．</p>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 1</strong></span> <span class="def-title">ポート</span></p>
+<ul>
+<li>トランスポート層（TCP/UDP）が，受け取ったデータを上のアプリケーションに渡すための<span class="regmonkey-bold">論理的な出入口</span></li>
+<li>1台のホストに出入口が多数あり，アプリはそのうちの1つを OS から借りて通信する</li>
+</ul>
+</div>
+<p><span class="mini-section">OSI 参照モデルの中でのポート</span></p>
+<p>ポートは，トランスポート層とアプリケーション層の境目にあります．ポート番号は TCP/UDP のヘッダに入るので，OSI 参照モデルでは第4層（トランスポート層），TCP/IP モデルでもトランスポート層に属します．ただし番号が指しているのは，その上のアプリケーション層のプログラムです．各層は宛先を順に絞り込み，ポート番号は「ホストの中のどのアプリか」を決める段を担当しています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 30%">
+<col style="width: 20%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>OSI 参照モデル</th>
+<th>TCP/IP モデル</th>
+<th>宛先を識別するもの</th>
+<th>絞り込む範囲</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>第7〜5層（アプリケーション・プレゼンテーション・セッション）</td>
+<td>アプリケーション層</td>
+<td>URL のパス，HTTP の <code>Host</code> ヘッダなど</td>
+<td>アプリの中のどのリソースか</td>
+</tr>
+<tr class="even">
+<td>第4層（トランスポート層）</td>
+<td>トランスポート層</td>
+<td><strong>ポート番号</strong>（TCP/UDP）</td>
+<td>ホストの中のどのアプリ（プロセス）か</td>
+</tr>
+<tr class="odd">
+<td>第3層（ネットワーク層）</td>
+<td>インターネット層</td>
+<td>IP アドレス</td>
+<td>ネットワーク全体の中のどのホストか</td>
+</tr>
+<tr class="even">
+<td>第2〜1層（データリンク層・物理層）</td>
+<td>ネットワークインターフェース層</td>
+<td>MAC アドレス</td>
+<td>同じネットワークの中のどの機器か</td>
+</tr>
+</tbody>
+</table>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 2</strong></span> <span class="def-title">ポート番号 (port number)</span></p>
+<ul>
+<li>TCP/UDP のヘッダに入る 16 ビットの番号で，0〜65535 の値をとる</li>
+<li>送信元ポートと宛先ポートの2つがあり，宛先ポートで受け取るプロセスを指定する</li>
+<li>TCP と UDP のポートは別の名前空間で，TCP の 53 番と UDP の 53 番は別のポートとして扱う</li>
+</ul>
+</div>
+<p><span class="mini-section">ポートとポート番号の違い</span></p>
+<p>ポートは出入口そのもので，ポート番号はその出入口を指すための番号です．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 40%">
+<col style="width: 40%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>ポート</th>
+<th>ポート番号</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>何か</td>
+<td>データをアプリに渡す出入口そのもの</td>
+<td>出入口を指す番号</td>
+</tr>
+<tr class="even">
+<td>実体</td>
+<td>OS が管理し，アプリのソケットと結び付く受け渡し口</td>
+<td>TCP/UDP ヘッダに入る 16 ビットの値</td>
+</tr>
+<tr class="odd">
+<td>1つに決まる条件</td>
+<td>IP アドレス・プロトコル・番号の組</td>
+<td>0〜65535 の数値．単独ではどのポートか決まらない</td>
+</tr>
+<tr class="even">
+<td>例</td>
+<td><code>192.0.2.10</code> の TCP 22 番ポート</td>
+<td><code>22</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>1つのポートには1つの番号が付く</li>
+<li>同じ番号でも，プロトコルが違えば別のポート．TCP の 53 番と UDP の 53 番は別の出入口</li>
+<li>同じ番号でも，ホスト（IP アドレス）が違えば別のポート．<code>192.0.2.10</code> の 22 番と <code>192.0.2.11</code> の 22 番は別の出入口</li>
+<li>「22 番ポート」と番号だけで呼べるのは，話の流れでホストとプロトコルが決まっているから</li>
+</ul>
+<p><span class="mini-section">IP アドレスは建物の住所，ポートは部屋，ポート番号は部屋番号</span></p>
+<p>IP アドレスを建物の住所，ポートを部屋，ポート番号を部屋番号と考えると分かりやすいです．郵便物は住所で建物まで届き，部屋番号で受け取る部屋が決まります．101 号室はどの建物にもありますが，住所と組み合わせて初めて1つの部屋を指します．ポート番号も同じで，IP アドレス・プロトコルと組み合わせて初めて1つのポートを指します．</p>
+<p>普段ポート番号を意識しないのは，プロトコルごとに決まった番号が省略されているからです．<code>https://example.com</code> は <code>https://example.com:443</code> の省略で，ローカルで動かした開発用サーバーに <code>http://localhost:8000</code> のようにポート番号を明示してアクセスするのは，8000 番が HTTP の標準の番号ではないためです．</p>
+<div id="exm-" class="custom_problem theorem example">
+<p><span class="theorem-title"><strong>Exmaple 1</strong></span> <span class="def-title">URL を分解する</span></p>
+<pre><code>https://  ryonakagami.github.io  :443  /regmonkey-datascience-blog/
+スキーム   ホスト名                ポート  パス</code></pre>
+<p>ブラウザのアドレス欄には <code>:443</code> が表示されませんが，省略されているだけで，実際には 443 番ポートに接続しています．各部分が宛先のどこまでを決めているかは次のとおりです．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 26%">
+<col style="width: 45%">
+<col style="width: 15%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>部分</th>
+<th>値</th>
+<th>決めること</th>
+<th>対応する層</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>スキーム</td>
+<td><code>https</code></td>
+<td>話し方（TLS で暗号化した HTTP）と，ポートを省略したときの番号（443）</td>
+<td>アプリケーション層</td>
+</tr>
+<tr class="even">
+<td>ホスト名</td>
+<td><code>ryonakagami.github.io</code></td>
+<td>DNS で IP アドレスに変換し，届け先のホスト（サーバー）を決める</td>
+<td>ネットワーク層</td>
+</tr>
+<tr class="odd">
+<td>ポート</td>
+<td><code>443</code></td>
+<td>そのホストの中で，HTTPS を待ち受けているプログラムを決める</td>
+<td>トランスポート層</td>
+</tr>
+<tr class="even">
+<td>パス</td>
+<td><code>/regmonkey-datascience-blog/</code></td>
+<td>プログラムの中のどのページかを決める</td>
+<td>アプリケーション層</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="ポート番号の意義通信の多重化と分離" class="level2">
+<h2 class="anchored" data-anchor-id="ポート番号の意義通信の多重化と分離">ポート番号の意義：通信の多重化と分離</h2>
+<p>ポート番号の役割は，1本の通信路（1つの IP アドレス）を複数のアプリで共有できるようにすることです．</p>
+<ul>
+<li><strong>多重化 (multiplexing)</strong>：送信側では，複数のアプリの通信が同じ IP アドレス・同じネットワークインターフェースを通って出ていく．各パケットに送信元ポートと宛先ポートを付けておくことで，混ざっても区別できる</li>
+<li><strong>分離 (demultiplexing)</strong>：受信側では，OS が届いたパケットの宛先ポートを見て，そのポートで待ち受けているプロセスに渡す</li>
+</ul>
+<div id="fig-port-demux" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-port-demux-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/port-demux.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: サーバーの OS は宛先ポートでパケットを振り分ける．"><img src="figures/port-demux.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-port-demux-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: サーバーの OS は宛先ポートでパケットを振り分ける．
+</figcaption>
+</figure>
+</div>
+<p><a href="#fig-port-demux" class="quarto-xref">Figure&nbsp;2</a> では，サーバーの IP アドレスは <code>192.0.2.10</code> の1つだけです．それでも，<code>:443</code> 宛てのパケットは <code>nginx</code> に，<code>:22</code> 宛てのパケットは <code>sshd</code> に届きます．アプリ側は自分のポートに届いたデータだけを受け取ればよく，他のアプリの通信を気にする必要がありません．</p>
+<p><span class="mini-section">URL のポートを変えると同じホストの別のアプリにつながる</span></p>
+<p>この振り分けは，URL を見ると分かりやすいです．URL は次の部分からできています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 15%">
+<col style="width: 20%">
+<col style="width: 65%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>部分</th>
+<th>例</th>
+<th>役割</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>スキーム</td>
+<td><code>https</code></td>
+<td>使うプロトコル．ポートを省略したときの番号もここで決まる（<code>http</code> は 80，<code>https</code> は 443）</td>
+</tr>
+<tr class="even">
+<td>ホスト</td>
+<td><code>example.com</code></td>
+<td>届け先のホスト．DNS で IP アドレスに解決される</td>
+</tr>
+<tr class="odd">
+<td>ポート</td>
+<td><code>8443</code></td>
+<td>ホストの中のどのアプリか</td>
+</tr>
+<tr class="even">
+<td>パス</td>
+<td><code>/api/runs</code></td>
+<td>アプリの中のどのリソースか</td>
+</tr>
+</tbody>
+</table>
+<p>スキームとホストが同じでも，ポートが違えば別のアプリにつながります．たとえば分析用のサーバー1台で次のツールを動かしているとします．</p>
+<pre class="text"><code>http://192.0.2.10:8888/   → Jupyter
+http://192.0.2.10:5000/   → MLflow Tracking Server
+http://192.0.2.10:6006/   → TensorBoard
+http://192.0.2.10:8501/   → Streamlit</code></pre>
+<p>4つの URL は IP アドレスまで同じなので，パケットは同じホストに届きます．届いた後に OS が宛先ポートで振り分けるので，ブラウザから見るとまったく別のサービスになります．<code>http://localhost:8000</code> で開発用サーバーにアクセスできるのも同じ仕組みです．</p>
+<ul>
+<li>スキームとポートは独立している．<code>https://example.com:8443/</code> のように，HTTPS を 443 以外のポートで動かすこともできる</li>
+<li>ポートを省略した <code>https://example.com/</code> は，スキームの既定値を補った <code>https://example.com:443/</code> と同じ</li>
+<li>ブラウザの同一オリジンポリシーでは，オリジンを「スキーム＋ホスト＋ポート」の組で判定する．<code>http://192.0.2.10:8888</code> と <code>http://192.0.2.10:5000</code> は別のオリジンなので，一方のページのスクリプトからもう一方の応答は読めない</li>
+<li>ただし Cookie はポートで分けられない．同じホストの別ポートで動くアプリどうしは Cookie を共有するので，ログイン情報などが混ざることがある</li>
+</ul>
+<p><span class="mini-section">送信元ポートは OS が自動で選ぶ</span></p>
+<p>クライアントの送信元ポートは，プログラムが指定しなくても OS が空いている番号を一時的に割り当てます．これをエフェメラルポートと呼びます．Linux での範囲は次のファイルで確認できます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> cat /proc/sys/net/ipv4/ip_local_port_range</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">32768</span>   60999</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="well-known-ports" class="level2">
+<h2 class="anchored" data-anchor-id="well-known-ports">well-known ports</h2>
+<p>ポート番号の割り当ては IANA（Internet Assigned Numbers Authority）が管理しており，RFC 6335 で次の3つの範囲に分けられています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 35%">
+<col style="width: 45%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>範囲</th>
+<th>名前</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>0〜1023</td>
+<td>System Ports（well-known ports）</td>
+<td>IANA が標準的なサービスに割り当てた番号</td>
+</tr>
+<tr class="even">
+<td>1024〜49151</td>
+<td>User Ports（registered ports）</td>
+<td>申請に基づいて IANA が登録した番号</td>
+</tr>
+<tr class="odd">
+<td>49152〜65535</td>
+<td>Dynamic / Private Ports</td>
+<td>登録しない．エフェメラルポートなど一時的な用途に使う</td>
+</tr>
+</tbody>
+</table>
+<p>Linux のエフェメラルポートの既定範囲（32768〜60999）は IANA の Dynamic Ports の範囲とずれています．範囲は OS ごとの設定です．</p>
+<p><span class="mini-section">よく使う番号</span></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 12%">
+<col style="width: 18%">
+<col style="width: 25%">
+<col style="width: 45%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>ポート</th>
+<th>プロトコル</th>
+<th>サービス</th>
+<th>備考</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>22</td>
+<td>TCP</td>
+<td>SSH</td>
+<td>リモートログイン，<code>git</code> の SSH 接続</td>
+</tr>
+<tr class="even">
+<td>25</td>
+<td>TCP</td>
+<td>SMTP</td>
+<td>メールサーバー間の配送</td>
+</tr>
+<tr class="odd">
+<td>53</td>
+<td>UDP/TCP</td>
+<td>DNS</td>
+<td>通常は UDP．応答が大きいときやゾーン転送は TCP</td>
+</tr>
+<tr class="even">
+<td>80</td>
+<td>TCP</td>
+<td>HTTP</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>123</td>
+<td>UDP</td>
+<td>NTP</td>
+<td>時刻同期</td>
+</tr>
+<tr class="even">
+<td>443</td>
+<td>TCP/UDP</td>
+<td>HTTPS</td>
+<td>UDP は HTTP/3（QUIC）</td>
+</tr>
+<tr class="odd">
+<td>3306</td>
+<td>TCP</td>
+<td>MySQL</td>
+<td>registered port</td>
+</tr>
+<tr class="even">
+<td>5432</td>
+<td>TCP</td>
+<td>PostgreSQL</td>
+<td>registered port</td>
+</tr>
+<tr class="odd">
+<td>6379</td>
+<td>TCP</td>
+<td>Redis</td>
+<td>registered port</td>
+</tr>
+<tr class="even">
+<td>8080</td>
+<td>TCP</td>
+<td>HTTP の代替</td>
+<td>開発用・プロキシで慣習的に使う</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">1023 番以下は root でないと待ち受けできない</span></p>
+<p>Linux では，1023 番以下のポートで待ち受けるには root 権限（正確には <code>CAP_NET_BIND_SERVICE</code> ケーパビリティ）が必要です．一般ユーザーが起動する開発用サーバーが 8000 や 8080 を既定にしているのはこのためです．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> python3 <span class="at">-m</span> http.server 80</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">PermissionError:</span> <span class="pp">[</span><span class="st">Errno 13</span><span class="pp">]</span> Permission denied</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p>境界の値はカーネルパラメータ <code>net.ipv4.ip_unprivileged_port_start</code>（既定 1024）で決まっています．</p>
+<p><span class="mini-section">番号と名前の対応表 /etc/services</span></p>
+<p>番号とサービス名の対応は <code>/etc/services</code> に書かれています．<code>ss</code> を <code>-n</code> なしで実行したときや，後で見る <code>nmap</code> の <code>SERVICE</code> 列は，この種の対応表を引いて名前を表示しています．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> grep <span class="at">-E</span> <span class="st">'^(ssh|http|https|domain)\s'</span> /etc/services</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">ssh</span>     22/tcp              <span class="co"># SSH Remote Login Protocol</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="ex">domain</span>      53/tcp              <span class="co"># Domain Name Server</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="ex">domain</span>      53/udp</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="ex">http</span>        80/tcp      www     <span class="co"># WorldWideWeb HTTP</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="ex">https</span>       443/tcp             <span class="co"># http protocol over TLS/SSL</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="ex">https</span>       443/udp             <span class="co"># HTTP/3</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p>well-known ports は「この番号ではこのサービスを動かすのが標準」という約束であって，強制ではありません．SSH を 2222 番で動かすこともできますし，443 番で HTTPS 以外のものを動かすこともできます．<strong>ポート番号だけでは，実際に何が動いているかは分かりません．</strong></p>
+</section>
+<section id="nmap-コマンド" class="level2">
+<h2 class="anchored" data-anchor-id="nmap-コマンド">nmap コマンド</h2>
+<div id="cmd-" class="custom_command blog-custom-border">
+<p><span class="theorem-title"><strong>Command 1</strong></span> <span class="def-title">nmap (Network Mapper)</span></p>
+<ul>
+<li>指定したホストのポートにパケットを送り，その応答から各ポートの状態を判定するネットワークスキャナ</li>
+<li>引数なしの <code>nmap &lt;target&gt;</code> は，よく使われる 1,000 個の TCP ポートを調べる</li>
+<li>ポートの状態は「ポートそのものの性質」ではなく，「スキャンした場所から nmap がどう見えたか」を表す</li>
+</ul>
+</div>
+<div class="no-border-top-table">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 75%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>オプション</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>-p 22,80,443</code></td>
+<td>調べるポートを指定する．<code>-p 1-1024</code> で範囲，<code>-p-</code> で全 65535 ポート</td>
+</tr>
+<tr class="even">
+<td><code>-F</code></td>
+<td>よく使われる 100 ポートだけを調べる（速い）</td>
+</tr>
+<tr class="odd">
+<td><code>--top-ports 20</code></td>
+<td>よく使われる上位 N ポートを調べる</td>
+</tr>
+<tr class="even">
+<td><code>--open</code></td>
+<td><code>open</code>（と判定しきれないもの）だけを表示する</td>
+</tr>
+<tr class="odd">
+<td><code>-sV</code></td>
+<td>応答からサービスとバージョンを推定する</td>
+</tr>
+<tr class="even">
+<td><code>-O</code></td>
+<td>応答の TCP/IP の振る舞いの癖から OS を推定する（root が必要．開いているポートと閉じているポートが1つずつ以上あると精度が上がる）</td>
+</tr>
+<tr class="odd">
+<td><code>-sT</code> / <code>-sS</code></td>
+<td>TCP connect スキャン/SYN スキャン（<code>-sS</code> は root が必要）</td>
+</tr>
+<tr class="even">
+<td><code>-sU</code></td>
+<td>UDP スキャン（root が必要，遅い）</td>
+</tr>
+<tr class="odd">
+<td><code>-Pn</code></td>
+<td>ホストの生存確認（ping）を省略し，落ちているように見えてもポートを調べる</td>
+</tr>
+<tr class="even">
+<td><code>-sn</code></td>
+<td>ポートは調べず，生きているホストの一覧だけを出す</td>
+</tr>
+<tr class="odd">
+<td><code>-oN file</code></td>
+<td>結果をテキストでファイルに保存する</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">警告</span>スキャンしてよい相手
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>nmap を使うのは，自分が管理しているホスト・ネットワークか，許可を得た対象に限ります</li>
+<li>許可のないスキャンは攻撃の下調べとみなされ，プロバイダやクラウド事業者の利用規約に違反することがあります</li>
+<li>練習には，nmap プロジェクトがスキャンを許可している <code>scanme.nmap.org</code> が使えます．</li>
+</ul>
+</div>
+</div>
+<p><span class="mini-section">インストール</span></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Ubuntu / Debian</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="fu">sudo</span> apt install nmap</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co"># macOS</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="ex">brew</span> install nmap</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="まず-localhost-を調べる" class="level3">
+<h3 class="anchored" data-anchor-id="まず-localhost-を調べる">まず localhost を調べる</h3>
+<p>自分のマシンを調べてみます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> nmap localhost</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="ex">Starting</span> Nmap 7.94SVN <span class="pp">(</span><span class="ss"> https://nmap.org </span><span class="pp">)</span> at 2026-12-20 18:08 JST</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="ex">Nmap</span> scan report for localhost <span class="op">(127.0.0.1)</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="ex">Host</span> is up <span class="pp">(</span><span class="ss">0.000094s latency</span><span class="pp">)</span>.</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="ex">Not</span> shown: 996 closed tcp ports <span class="op">(co</span>nn<span class="op">-ref</span>used)</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>PORT     STATE SERVICE</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>22/tcp   open  ssh</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>80/tcp   open  http</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>139/tcp  open  netbios-ssn</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>631/tcp  open  ipp</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<ul>
+<li>1,000 ポートのうち 4 個が <code>open</code>，残り 996 個は <code>closed</code> なので省略されている</li>
+<li><code>conn-refused</code> は，接続を試みて拒否（RST）が返ってきたという意味．一般ユーザーで実行すると，OS の <code>connect()</code> で実際に接続を試す TCP connect スキャン（<code>-sT</code>）になる</li>
+<li>root で実行すると，接続を完了させずに SYN パケットだけを送る SYN スキャン（<code>-sS</code>）が既定になる</li>
+</ul>
+</section>
+<section id="ポートの状態" class="level3">
+<h3 class="anchored" data-anchor-id="ポートの状態">ポートの状態</h3>
+<p>nmap はポートを6つの状態に分けますが，普段の TCP スキャンで目にするのは主に次の3つです．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 15%">
+<col style="width: 45%">
+<col style="width: 40%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>状態</th>
+<th>意味</th>
+<th>nmap が受け取った応答</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>open</code></td>
+<td>そのポートでアプリが待ち受けている</td>
+<td>接続が成立した（SYN に SYN/ACK が返った）</td>
+</tr>
+<tr class="even">
+<td><code>closed</code></td>
+<td>ホストには届いたが，そのポートで待ち受けているアプリがない</td>
+<td>RST が返った</td>
+</tr>
+<tr class="odd">
+<td><code>filtered</code></td>
+<td>途中のファイアウォールなどにさえぎられ，ポートまで届いたか分からない</td>
+<td>応答なし，または ICMP の到達不能エラー</td>
+</tr>
+</tbody>
+</table>
+<p>UDP スキャンでは，開いているポートが何も返さないことが多いため，<code>open|filtered</code>（開いているのか，さえぎられているのか区別できない）がよく出ます．</p>
+</section>
+<section id="service-列は番号から引いた名前" class="level3">
+<h3 class="anchored" data-anchor-id="service-列は番号から引いた名前">SERVICE 列は番号から引いた名前</h3>
+<p>8000 番で Python の HTTP サーバーを動かし，空いている 8001 番と一緒に調べます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> python3 <span class="at">-m</span> http.server 8000 <span class="at">--bind</span> 127.0.0.1 <span class="kw">&amp;</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> nmap <span class="at">-p</span> 8000,8001 localhost</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="ex">PORT</span>     STATE  SERVICE</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">8000/tcp</span> open   http-alt</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="ex">8001/tcp</span> closed vcom-tunnel</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>SERVICE</code> 列の <code>http-alt</code> や <code>vcom-tunnel</code> は，番号から対応表を引いた名前にすぎません．8001 番では何も動いていないのに名前が表示されているのはそのためです．実際に何が動いているかを知るには <code>-sV</code> を付け，ポートに接続して応答の中身からソフトとバージョンを推定させます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">%</span> nmap <span class="at">-sV</span> <span class="at">-p</span> 8000 localhost</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">PORT</span>     STATE SERVICE VERSION</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="ex">8000/tcp</span> open  http    SimpleHTTPServer 0.6 <span class="op">(Py</span>thon 3.12.3)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+</section>
+<section id="nmap-はいつ使うのか" class="level2">
+<h2 class="anchored" data-anchor-id="nmap-はいつ使うのか">nmap はいつ使うのか</h2>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">ノート</span>nmapは「外から見るとどうか」を知りたいときに使う
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><strong><code>ss</code> は内側から，<code>nmap</code> は外側から見るコマンド</strong>．<code>ss -tlnp</code> はサーバーの中で「どのプロセスがどのポートで待ち受けているか」を表示</li>
+<li>nmap は別のマシンから「そのポートに実際に届くか」を調べる</li>
+</ul>
+</div>
+</div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>知りたいこと</th>
+<th>まず使うコマンド</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>自分のマシンで何が待ち受けているか</td>
+<td><code>ss -tlnp</code>，<code>lsof -i :8000</code></td>
+</tr>
+<tr class="even">
+<td>あるポートが使用中か（<code>Address already in use</code> の原因）</td>
+<td><code>ss -tlnp</code>，<code>lsof -i :8000</code></td>
+</tr>
+<tr class="odd">
+<td>別のマシンから，そのポートに届くか</td>
+<td><code>nmap -p &lt;port&gt; &lt;host&gt;</code></td>
+</tr>
+<tr class="even">
+<td>サーバーが外に何を公開してしまっているか</td>
+<td>外部のマシンから <code>nmap &lt;host&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>自宅 LAN の機器の IP アドレス</td>
+<td><code>nmap -sn 192.168.1.0/24</code></td>
+</tr>
+</tbody>
+</table>
+<section id="web-サービスにつながらないとき" class="level3">
+<h3 class="anchored" data-anchor-id="web-サービスにつながらないとき">Web サービスにつながらないとき</h3>
+<p>ブラウザや <code>curl</code> で Web サービス（社内の MLflow，Jupyter，API サーバーなど）につながらないとき，原因の層を切り分けるのに nmap が役立ちます．タイムアウトしたのか拒否されたのか，ブラウザのエラー画面からは分かりにくいためです．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. 名前解決：ホスト名が正しい IP アドレスになるか</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">getent</span> hosts mlflow.internal</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. ポートの状態：外から見て開いているか</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="fu">nmap</span> <span class="at">-Pn</span> <span class="at">-p</span> 5000 mlflow.internal</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. HTTP：開いているなら中身の応答を見る</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-v</span> http://mlflow.internal:5000/</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p>ping（ICMP）はファイアウォールで止められていることが多いので，ping が通らなくてもホストが落ちているとは限りません．<code>-Pn</code> を付けて生存確認を省略し，ポートを直接調べます．nmap の結果に応じて，次に見る場所が変わります．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 15%">
+<col style="width: 40%">
+<col style="width: 45%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>nmap の結果</th>
+<th>考えられる原因</th>
+<th>次に確認すること</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>open</code></td>
+<td>ネットワークとポートは問題ない．問題は HTTP より上の層</td>
+<td><code>curl -v</code> でステータスコード・TLS・認証・リバースプロキシの設定</td>
+</tr>
+<tr class="even">
+<td><code>closed</code></td>
+<td>ホストには届くが，そのポートで待ち受けているプロセスがない</td>
+<td>サーバー上で <code>ss -tlnp</code>．プロセスが落ちている，ポート番号の間違い，<code>127.0.0.1</code> でしか待ち受けていない</td>
+</tr>
+<tr class="odd">
+<td><code>filtered</code></td>
+<td>途中で止められている</td>
+<td>ufw や iptables，クラウドのセキュリティグループ，社内のファイアウォール</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">よくある落とし穴：127.0.0.1 でしか待ち受けていない</span></p>
+<p><code>closed</code> でもっともよくある原因は，サーバーが <code>127.0.0.1</code> でしか待ち受けていないことです．サーバーの中で <code>nmap localhost</code> を実行すると <code>open</code> なのに，別のマシンから調べると <code>closed</code> になります．<code>ss -tlnp</code> の <code>Local Address</code> が <code>127.0.0.1:5000</code> なら，これが原因です．</p>
+<ul>
+<li><code>python3 -m http.server --bind 127.0.0.1</code> や <code>mlflow server</code> の既定のように，ループバックだけで待ち受ける設定は多い．外から使うなら <code>--host 0.0.0.0</code> などで待ち受けるアドレスを変える</li>
+<li>Docker で <code>-p 127.0.0.1:5000:5000</code> と書くと，コンテナのポートはホストのループバックにしか公開されない</li>
+</ul>
+<p>nmap の状態が「スキャンした場所からどう見えたか」を表すことが，ここで効いてきます．同じポートでも，サーバーの中から見ると <code>open</code>，同じ LAN から見ると <code>closed</code>，インターネットから見ると <code>filtered</code> ということがあり得ます．切り分けでは，<strong>利用者と同じ場所から</strong> nmap を実行します．</p>
+<div id="exm-" class="custom_problem theorem example">
+<p><span class="theorem-title"><strong>Exmaple 2</strong></span> <span class="def-title">公開しているポートの確認</span></p>
+<p>もう1つの使いどころは，自分が管理するサーバーが外部に何を公開しているかの確認です．<code>ss</code> で見えるのは待ち受けているポートで，実際に外から届くかはファイアウォールの設定次第です．ファイアウォールやセキュリティグループを設定した後は，外部のマシンから nmap で調べ，意図したポートだけが <code>open</code> になっているかを確かめます．</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode zsh code-with-copy"><code class="sourceCode zsh"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 外部のマシンから，全ポートのうち開いているものだけを表示</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="fu">nmap</span> <span class="at">-Pn</span> <span class="at">-p-</span> <span class="at">--open</span> <span class="op">&lt;</span>server-ip<span class="op">&gt;</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<p>設定ファイルを読むだけでは見落としが出ます．たとえば Docker の <code>-p 5432:5432</code> で公開したポートは，Docker が iptables に直接ルールを追加するため，ufw で拒否しているつもりでも外から届いてしまうことがあります．設定ではなく実際の見え方を確かめられるのが nmap の強みです．</p>
+</div>
+<hr>
+</section>
+</section>
+<section id="appendix-帯域内in-band制御と帯域外out-of-band制御" class="level2">
+<h2 class="anchored" data-anchor-id="appendix-帯域内in-band制御と帯域外out-of-band制御">Appendix: 帯域内（in-band）制御と帯域外（out-of-band）制御</h2>
+<p>well-known ports の中で，FTP だけは 20 番（ftp-data）と 21 番（ftp）の2つを持っています．これは FTP が，制御とデータを別々の接続で送る「帯域外制御」を採っているためです．ここでは，制御情報をどの通り道で送るかという観点から2つの方式を整理し，TCP と HTTPS がどちらに当たるかを見ます．</p>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 3</strong></span> <span class="def-title">帯域内制御 (in-band control)</span></p>
+<ul>
+<li>制御情報を，データと同じ通り道（同じ接続・同じポート・同じ回線）で送る方式</li>
+<li>受け手は届いたものを読み，ヘッダの値や型を表す番号で制御とデータを区別する</li>
+<li>例：TCP の SYN／FIN，HTTP のヘッダ，通話の音声に乗せて送る電話のプッシュ音（DTMF）</li>
+</ul>
+</div>
+<div id="def-" class="custom_problem blog-custom-border theorem definition">
+<p><span class="theorem-title"><strong>Definition 4</strong></span> <span class="def-title">帯域外制御 (out-of-band control)</span></p>
+<ul>
+<li>制御情報を，データとは別の通り道で送る方式</li>
+<li>制御用の接続・ポート・回線を別に用意し，データの通り道には制御を混ぜない</li>
+<li>例：FTP の制御接続（<code>:21</code>），電話網の共通線信号（SS7），サーバーの管理用ネットワーク（BMC／IPMI）</li>
+</ul>
+</div>
+<div id="fig-inband-outofband" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-inband-outofband-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/inband-outofband.svg" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;3: 帯域内制御（HTTPS）と帯域外制御（FTP）．"><img src="figures/inband-outofband.svg" class="img-fluid figure-img"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-inband-outofband-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: 帯域内制御（HTTPS）と帯域外制御（FTP）．
+</figcaption>
+</figure>
+</div>
+<p><a href="#fig-inband-outofband" class="quarto-xref">Figure&nbsp;3</a> の上段は HTTPS です．TCP の接続確立（<code>SYN</code>），TLS のハンドシェイク（<code>ClientHello</code>），HTTP のリクエスト（<code>GET</code> とヘッダ）といった制御と，本文（データ）が，<code>:443</code> の1本の接続を順に流れます．下段は FTP で，コマンドは <code>:21</code> の制御接続で送り，ファイル本体は別に張ったデータ接続で送ります．データ接続のポート番号は，制御接続の中で <code>PASV</code> コマンドへの応答（<code>227</code>）として知らされます．</p>
+<section id="pros-and-cons" class="level3">
+<h3 class="anchored" data-anchor-id="pros-and-cons">Pros and Cons</h3>
+<p>2つの方式は，制御とデータを1つの通り道にまとめるか分けるかの違いで，それぞれ利点と欠点が裏返しになっています．</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 24%">
+<col style="width: 38%">
+<col style="width: 38%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>観点</th>
+<th>帯域内制御</th>
+<th>帯域外制御</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>必要なポート・接続</td>
+<td>1つで済む</td>
+<td>制御用とデータ用で複数要る</td>
+</tr>
+<tr class="even">
+<td>ファイアウォール・NAT</td>
+<td>1つのポートを開ければ通る</td>
+<td>途中で決まるポートを通す工夫が要る</td>
+</tr>
+<tr class="odd">
+<td>制御の届きやすさ</td>
+<td>データが詰まると制御も遅れる</td>
+<td>データの通り道が詰まっても壊れても制御は届く</td>
+</tr>
+<tr class="even">
+<td>安全性</td>
+<td>データを送れる人は制御もまねできる</td>
+<td>データの通り道からは制御を送れない</td>
+</tr>
+<tr class="odd">
+<td>状態の管理</td>
+<td>1本の接続の中で完結する</td>
+<td>2つの通り道の対応をとる必要がある</td>
+</tr>
+</tbody>
+</table>
+<p><span class="mini-section">帯域内制御の弱点：データが制御になりすます</span></p>
+<p>帯域内制御の典型的な失敗例が，かつての米国の電話網です．電話網は，中継回線が空いているかどうかを 2600 Hz の音で交換機に伝えていました．制御の音が通話の音声と同じ回線を流れていたため，利用者が受話器にその音を流すと交換機を操作できてしまい，「ブルーボックス」と呼ばれる不正利用が広まりました．対策として，制御信号を通話とは別の網に移したのが共通線信号（現在の SS7 につながる方式）です．</p>
+<p>データとして受け取ったものが制御として解釈されるという構造は，SQL インジェクションや XSS と同じです．帯域内制御では，制御とデータの境目をどう区切るかが安全性を左右します．</p>
+<p><span class="mini-section">帯域外制御の利点：本体が壊れても制御は届く</span></p>
+<p>サーバーの管理用ネットワークは，帯域外制御の利点を活かした例です．サーバーには OS とは独立した管理用のチップ（BMC）と専用のネットワークポートが付いていることがあり，そこから電源の操作やコンソールの表示ができます．ファイアウォールの設定を誤って SSH が閉じてしまった，OS が固まった，といった場合でも，管理用ネットワークを通じて復旧できます．</p>
+<p><span class="mini-section">帯域外制御の弱点：ファイアウォールを通しにくい</span></p>
+<p>FTP のパッシブモードでは，サーバーは制御接続で次のように応答し，データ接続に使うポートをクライアントに伝えます．</p>
+<pre class="text"><code>227 Entering Passive Mode (192,0,2,10,195,80)</code></pre>
+<p>前の4つが IP アドレス <code>192.0.2.10</code>，後の2つがポート番号で，<span class="math inline">\(195 \times 256 + 80 = 50000\)</span> 番です．この番号は通信の途中で決まるので，ファイアウォールは前もって開けておくポートを知ることができません．サーバー側でデータ用のポート範囲を決めてまとめて開けるか，制御接続の中身を読んでポートを開けるファイアウォールの機能（ALG）に頼ることになります．通信を暗号化する FTPS では中身を読めないため，ALG も使えません．1つのポートで完結する HTTP／HTTPS がファイアウォールを越えやすいのは，帯域内制御だからです．</p>
+</section>
+</section>
+<section id="用語集" class="level2">
+<h2 class="anchored" data-anchor-id="用語集">📘 用語集</h2>
+<div class="glossary-container">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode yaml code-with-copy"><code class="sourceCode yaml"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">glossary</span><span class="kw">:</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> ソケット (socket)</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>      プログラムがネットワーク通信をするために OS から受け取る窓口．IP アドレス・プロトコル・ポート番号の組と結び付けて使い，サーバーは `bind` でポートを指定して `listen` で待ち受け，クライアントは `connect` で接続する．</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> 5タプル (5-tuple)</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>      プロトコル・送信元 IP アドレス・送信元ポート・宛先 IP アドレス・宛先ポートの5つの組のこと．TCP の接続はこの組で区別されるので，宛先が同じ `:443` でも送信元が違えば別の接続になる．</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> エフェメラルポート (ephemeral port)</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>      クライアントが接続するときに OS が自動で割り当てる一時的な送信元ポート．接続が終わると解放される．Linux の範囲は `/proc/sys/net/ipv4/ip_local_port_range` で確認でき，既定は 32768〜60999．</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> LISTEN (待ち受け)</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>      サーバーのソケットが，指定したポートへの接続を受け付けられる状態のこと．`ss -tlnp` で LISTEN 状態のソケットとプロセスを一覧できる．待ち受けるアドレスが `127.0.0.1` なら自分自身からの接続だけ，`0.0.0.0` ならすべてのインターフェースからの接続を受け付ける．</span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> IANA (Internet Assigned Numbers Authority)</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>      IP アドレス，ドメイン名のルート，プロトコルの番号などインターネットの識別子を管理する組織．ポート番号とサービス名の対応は IANA の Service Name and Transport Protocol Port Number Registry で公開されている．</span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> /etc/services</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>      ポート番号とサービス名の対応表を書いたテキストファイル．`ss` を `-n` なしで実行したときや `getservbyname()` などがこの表を引いて名前を表示する．記載があってもそのサービスが動いているとは限らない．</span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> RST (TCP リセット)</span></span>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a>      TCP の接続を拒否・中断するときに返すパケット．待ち受けているプロセスがないポートに接続しようとすると OS が RST を返し，クライアント側では `Connection refused` になる．nmap はこの応答からポートを `closed` と判定する．</span>
+<span id="cb13-29"><a href="#cb13-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-30"><a href="#cb13-30" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> TCP connect スキャン / SYN スキャン (-sT / -sS)</span></span>
+<span id="cb13-31"><a href="#cb13-31" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-32"><a href="#cb13-32" aria-hidden="true" tabindex="-1"></a>      nmap のポートの調べ方．connect スキャンは OS の `connect()` で接続を最後まで成立させて調べる方法で，一般ユーザーで実行したときの既定．SYN スキャンは最初の SYN だけを送り，SYN/ACK が返れば `open` と判定して接続を完了させない方法で，root で実行したときの既定．</span>
+<span id="cb13-33"><a href="#cb13-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-34"><a href="#cb13-34" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">def</span><span class="kw">:</span><span class="at"> ICMP (Internet Control Message Protocol)</span></span>
+<span id="cb13-35"><a href="#cb13-35" aria-hidden="true" tabindex="-1"></a><span class="fu">    description</span><span class="kw">: </span><span class="ch">|</span></span>
+<span id="cb13-36"><a href="#cb13-36" aria-hidden="true" tabindex="-1"></a>      IP の通信で起きたエラーや状態を伝えるためのプロトコル．宛先に届けられない，パケットが大きすぎる，といった通知をルーターやホストが送る．`ping` もこれを使う．ポート番号を持たず，TCP や UDP の接続とは別に届くので，その接続から見ると帯域外の制御になる．</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6335">RFC 6335: IANA Procedures for the Management of the Service Name and Transport Protocol Port Number Registry</a></li>
+<li><a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml">IANA: Service Name and Transport Protocol Port Number Registry</a></li>
+<li><a href="https://nmap.org/book/man-port-scanning-basics.html">Nmap Reference Guide: Port Scanning Basics</a></li>
+<li><a href="https://nmap.org/book/scan-methods-connect-scan.html">Nmap Reference Guide: TCP connect scan (-sT)</a></li>
+<li><a href="https://man7.org/linux/man-pages/man8/ss.8.html">ss(8) — Linux manual page</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc959">RFC 959: File Transfer Protocol (FTP)</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6093">RFC 6093: On the Implementation of the TCP Urgent Mechanism</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8446">RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9113">RFC 9113: HTTP/2</a></li>
+<li><a href="../../posts/2025-02-06-port-in-tcp-and-udp-header/index.html">TCPヘッダとUDPヘッダにおけるポート番号</a></li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+    document.querySelectorAll('.custom_problem .theorem-title').forEach((title) => {
+        let modName = title.innerHTML;
+        modName = modName.replace("Exercise", "Problem");
+        modName = modName.replace("Proposition", "Property");
+        modName = modName.replace("Example", "<strong>&#9654;</strong>&nbsp; Example");
+        title.innerHTML = modName;
+    });
+
+    // Rule: 未使用の Corollary (#cor-, lang: ja では「系」) を Rule として表示する
+    document.querySelectorAll('.custom_rule .theorem-title').forEach((title) => {
+        title.innerHTML = title.innerHTML
+            .replace(/^<strong>(系|Corollary)/, "<strong>Rule")
+            .replace(/\s*\((.*)\)<\/strong>$/, ": $1</strong>");
+        // タイトルの後で改行し，本文を次の行から始める
+        title.style.display = "block";
+        title.style.paddingBottom = "0.5em";
+        title.style.fontSize = "1.1em";
+        // 本文がリスト等で始まると Quarto がタイトル後に &nbsp; を残し空行になるため除去する
+        while (title.nextSibling && title.nextSibling.nodeType === Node.TEXT_NODE
+               && title.nextSibling.textContent.trim() === "") {
+            title.nextSibling.remove();
+        }
+        if (!title.nextSibling) {
+            title.parentElement.style.marginBottom = "0";
+        }
+    });
+ </script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const toggle = window.document.createElement('button');
+      toggle.type = "button";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", "false");
+      toggle.classList.add('top-right');
+      toggle.classList.add('quarto-color-scheme-toggle');
+      toggle.setAttribute("aria-label", "ダークモードの切り替え");
+      toggle.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      toggle.appendChild(i);
+      // Put the toggle in a landmark of its own, so that landmark navigation
+      // can reach it.
+      //
+      // The container is always a fresh direct child of body, and the toggle is
+      // never moved into page furniture that the theme or the author controls.
+      // The toggle is positioned against the page, so any ancestor that
+      // establishes a containing block captures it: a positioned element or a
+      // grid for position: absolute, and transform, filter, will-change or
+      // contain for position: fixed. A direct child of body has none of these
+      // to inherit, and the shift when one appears is silent and visual.
+      //
+      // ARIA says a document should have at most one banner, and axe reports a
+      // duplicate whether or not the banners carry distinct labels. So use a
+      // header when the page has no banner yet, and a named region otherwise.
+      //
+      // A header is a banner wherever it sits, unless it is inside sectioning
+      // content, so this cannot just look at the children of body: a custom
+      // page layout wraps the title block header in a plain div. An explicit
+      // role="banner" always counts.
+      const sectioning = 'article, aside, main, nav, section, [role="article"], [role="complementary"], [role="main"], [role="navigation"], [role="region"]';
+      const hasBanner = Array.from(
+        window.document.querySelectorAll('header:not([role]), [role="banner"]')
+      ).some(function(el) {
+        return el.hasAttribute("role") || el.closest(sectioning) === null;
+      });
+      const container = window.document.createElement(hasBanner ? "div" : "header");
+      if (hasBanner) {
+        container.setAttribute("role", "region");
+        container.setAttribute("aria-label", "ダークモードの切り替え");
+      }
+      container.classList.add('quarto-color-scheme-toggle-container');
+      container.appendChild(toggle);
+      window.document.body.appendChild(container);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "コピーしました");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "コピーしました");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/ryonakagami\.github\.io\/regmonkey-datascience-blog");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"スクロール可能なコード","output":"スクロール可能な出力"};
+  </script>
+<script src="https://utteranc.es/client.js" repo="RyoNakagami/regmonkey-datascience-blog" issue-term="title" theme="github-light" crossorigin="anonymous" async="">
+</script>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+      &nbsp;
+    </div>   
+    <div class="nav-footer-center">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item">
+ © Copyright RyoNak
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../LICENSE">
+<p>License</p>
+</a>
+  </li>  
+</ul>
+    <div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/RyoNakagami/regmonkey-datascience-blog/issues" class="toc-action"><i class="bi bi-github"></i>問題を報告</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      &nbsp;
+    </div>
+  </div>
+</footer>
+    <script type="text/javascript">
+    (function(d) {
+      d.querySelectorAll(".pseudocode-container").forEach(function(el) {
+        let pseudocodeOptions = {
+          indentSize: el.dataset.indentSize || "1.2em",
+          commentDelimiter: el.dataset.commentDelimiter || "//",
+          lineNumber: el.dataset.lineNumber === "true" ? true : false,
+          lineNumberPunc: el.dataset.lineNumberPunc || ":",
+          noEnd: el.dataset.noEnd === "true" ? true : false,
+          titlePrefix: el.dataset.captionPrefix || "Algorithm"
+        };
+        pseudocode.renderElement(el.querySelector(".pseudocode"), pseudocodeOptions);
+      });
+    })(document);
+    (function(d) {
+      d.querySelectorAll(".pseudocode-container").forEach(function(el) {
+        let captionSpan = el.querySelector(".ps-root > .ps-algorithm > .ps-line > .ps-keyword")
+        if (captionSpan !== null) {
+          let captionPrefix = el.dataset.captionPrefix + " ";
+          let captionNumber = "";
+          if (el.dataset.pseudocodeNumber) {
+            captionNumber = el.dataset.pseudocodeNumber + " ";
+            if (el.dataset.chapterLevel) {
+              captionNumber = el.dataset.chapterLevel + "." + captionNumber;
+            }
+          }
+          captionSpan.innerHTML = captionPrefix + captionNumber;
+        }
+      });
+    })(document);
+    </script>
+  
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
+
+
+
+
+</body></html>
