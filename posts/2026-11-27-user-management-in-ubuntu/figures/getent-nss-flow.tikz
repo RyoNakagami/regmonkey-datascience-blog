@@ -1,0 +1,53 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.1cm, minimum width=3.2cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    src/.style={block, fill=white, minimum width=2.9cm, minimum height=0.9cm},
+    ext/.style={src, draw=darkgray, dashed},
+    gray/.style={draw=darkgray, fill=white, rounded corners=3pt, align=center,
+                 minimum height=0.9cm, minimum width=3.2cm, inner sep=5pt, text=darkgray},
+    zlabel/.style={font=\footnotesize\bfseries, text=navy},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+  % 情報源（左列）
+  \node[src] (files) at (0, 1.5) {\texttt{/etc/passwd}};
+  \node[src] (sysd)  at (0, 0)   {systemd};
+  \node[ext] (ldap)  at (0,-1.5) {LDAP / SSSD};
+  \node[zlabel, above=2mm of files] {ユーザー情報の置き場所};
+  \node[note, below=1mm of ldap] {設定した場合のみ};
+
+  % getent の経路（中段）
+  \node[block, right=2.0cm of sysd] (nss) {NSS\\\footnotesize\texttt{/etc/nsswitch.conf}};
+  \node[block, right=1.1cm of nss] (getent) {\texttt{getent passwd}};
+  \node[block, right=1.1cm of getent] (awk) {\texttt{awk -F: '\$3 >= 1000'}};
+  \node[accent, right=1.1cm of awk] (out) {一般ユーザーの\\一覧};
+
+  \node[note, below=2mm of nss] {\texttt{passwd: files systemd}\\の順に引く};
+  \node[note, below=2mm of getent] {すべての情報源の\\ユーザーをまとめて出力};
+  \node[note, below=2mm of awk] {UID が 1000 以上の\\行だけ残す};
+
+  \draw[wire] (files.east) to[out=0, in=180] ([yshift=3mm]nss.west);
+  \draw[wire] (sysd.east) -- (nss.west);
+  \draw[->, draw=darkgray, dashed] (ldap.east) to[out=0, in=180] ([yshift=-3mm]nss.west);
+  \draw[wire] (nss) -- (getent);
+  \draw[wire] (getent) -- (awk);
+  \draw[wire] (awk) -- (out);
+
+  % cat の経路（上段）
+  \node[gray] (cat) at (getent |- files) {\texttt{cat /etc/passwd}};
+  \node[note, align=left, right=3mm of cat] {ローカルファイルしか読まない\\（LDAP などのユーザーは出てこない）};
+  \draw[->, draw=darkgray] (files.north east) ++(0,-0.2) coordinate (fs) (fs) -- (fs -| cat.west);
+\end{tikzpicture}

@@ -1,0 +1,433 @@
+---
+title: "Ubuntuのユーザー管理：一般ユーザーの確認とuserdelによる削除"
+author: "Ryo Nakagami"
+date: "2026-11-27"
+date-modified: "2026-12-20"
+categories: [Ubuntu, Linux]
+listing_category: development
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- Ubuntu の一般ユーザーは `/etc/login.defs` の `UID_MIN`〜`UID_MAX`（既定 1000〜60000）の UID を持つ
+- 一覧は `getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000'` で取れる
+- 削除は `sudo userdel -r <user>`．`-r` でホームディレクトリとメールスプールも消える
+- root 権限なしで実行すると `cannot lock /etc/passwd` と表示されるが，原因は権限不足
+- 削除前にログイン中のプロセスと cron ジョブを止め，削除後はそのユーザーが所有していたファイルの残りを `find -nouser` で確認する
+- 削除の記録は `journalctl -t userdel` か `/var/log/auth.log` で，誰が実行したかは sudo のログで確認する
+
+:::
+
+## 一般ユーザーのリストアップ
+
+Linux のユーザー情報は `/etc/passwd` に1行1ユーザーで記録されています．各行は `:` 区切りの7フィールドからなります．
+
+:::: {.no-border-top-table}
+
+| 位置 | フィールド | 例 |
+|---|---|---|
+| `$1` | ユーザー名 | `kirby` |
+| `$2` | パスワード | `x`（実体は `/etc/shadow` にある） |
+| `$3` | UID | `1000` |
+| `$4` | GID（プライマリグループ） | `1000` |
+| `$5` | GECOS（氏名・連絡先などのコメント） | `kirby,,,` |
+| `$6` | ホームディレクトリ | `/home/kirby` |
+| `$7` | ログインシェル | `/usr/bin/zsh` |
+
+::::
+
+[一般ユーザーとシステムユーザー]{.mini-section}
+
+人間がログインに使う一般ユーザーと，デーモンなどが使うシステムユーザーは UID の範囲で区別されます．Ubuntu では範囲が `/etc/login.defs` に定義されています．
+
+```bash
+% grep -E '^(UID_MIN|UID_MAX)' /etc/login.defs
+UID_MIN			 1000
+UID_MAX			60000
+```
+
+- `0`: root
+- `1`〜`999`: システムユーザー（`www-data`, `systemd-network` など）
+- `1000`〜`60000`: 一般ユーザー（`useradd` / `adduser` が既定で割り当てる範囲）
+- `65534`: `nobody`（どのユーザーにも対応しない特殊なユーザー）
+
+そこで，UID が 1000 以上の行を取り出せば一般ユーザーの一覧が得られます．`cat /etc/passwd` ではなく `getent passwd` を使うのは，LDAP などローカルファイル以外で管理されているユーザーも NSS 経由でまとめて取得できるからです．
+
+![getent passwd は NSS を通して複数の情報源からユーザーを集める](figures/getent-nss-flow.svg)
+
+```bash
+% getent passwd | awk -F: '$3 >= 1000 && $3 < 65534'
+kirby:x:1000:1000:kirby,,,:/home/kirby:/usr/bin/zsh
+testuser:x:1001:1001::/home/testuser:/bin/sh
+testuser02:x:1002:1002::/home/testuser02:/bin/sh
+```
+
+[出力から読み取れること]{.mini-section}
+
+- シェルが `/bin/sh` でホームディレクトリだけ設定されているユーザーは `useradd` で作られたもの（`useradd` の既定シェルが `/bin/sh` のため）
+- `kirby,,,` のように GECOS がカンマ区切りになっているユーザーは `adduser` で作られたもの（氏名・部屋番号・勤務先電話・自宅電話・その他を対話的に聞かれる）
+
+[nobody を除いて範囲を login.defs に合わせる]{.mini-section}
+
+`nobody` を除くには UID の上限も条件に加えます．値をハードコードせず `/etc/login.defs` から読み込むと，設定を変えた環境でもそのまま使えます．
+
+```bash
+getent passwd | awk -F: \
+  -v min="$(awk '/^UID_MIN/{print $2}' /etc/login.defs)" \
+  -v max="$(awk '/^UID_MAX/{print $2}' /etc/login.defs)" \
+  '$3 >= min && $3 <= max {print $1, $3, $7}'
+```
+
+## userdel コマンドを活用したユーザー削除
+
+::: {#cmd- .custom_command .blog-custom-border}
+### userdel
+
+```bash
+userdel [options] LOGIN
+```
+
+- 指定したユーザー `LOGIN` を参照するエントリを，システムのアカウントファイルから削除する
+- 対象ファイルは `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/subuid`, `/etc/subgid`
+- `/etc/login.defs` で `USERGROUPS_ENAB yes`（Ubuntu の既定）の場合，ユーザーと同名の primary group も条件を満たせば削除する（後述）
+- オプションなしではホームディレクトリは残る
+- アカウントファイルを書き換えるため root 権限が必要
+- `userdel` にはユーザー名を渡す必要があり，UID は受け付けない
+
+:::
+
+[options]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| オプション | 説明 |
+|---|---|
+| `-r`, `--remove` | ホームディレクトリ（中のファイルごと）とメールスプール（`/var/mail/<user>`）も削除する．ホームディレクトリ以外の場所にあるファイルは消えない |
+| `-f`, `--force` | ログイン中でも強制的に削除する．ホームディレクトリを他ユーザーと共有していても削除する |
+| `-R`, `--root CHROOT_DIR` | `CHROOT_DIR` 内のアカウントファイルを対象にする |
+| `-P`, `--prefix PREFIX_DIR` | `PREFIX_DIR` 内のアカウントファイルを対象にする（chroot はしない） |
+| `-Z`, `--selinux-user` | ユーザーの SELinux ユーザーマッピングも削除する |
+| `-h`, `--help` | ヘルプを表示する |
+
+::::
+
+::: {.callout-warning}
+## `-f` は最後の手段
+
+`-f` はログイン中のユーザーでも削除します．プロセスが動いたまま UID の持ち主が消えるので，システムが不整合な状態になるおそれがあります．man ページにも「This option is dangerous」と書かれています．通常は後述の手順でプロセスを止めてから，`-f` なしで削除します．
+
+:::
+
+[終了ステータス]{.mini-section}
+
+スクリプトから呼ぶ場合は，終了ステータスで失敗の理由を判別できます．
+
+:::: {.no-border-top-table}
+
+| 値 | 意味 |
+|---|---|
+| `0` | 成功 |
+| `1` | パスワードファイルを更新できない |
+| `2` | コマンドの書式が不正 |
+| `6` | 指定したユーザーが存在しない |
+| `8` | ユーザーがログイン中 |
+| `10` | グループファイルを更新できない |
+| `12` | ホームディレクトリを削除できない |
+
+::::
+
+なお，Debian 系の man ページには「管理者は通常 `userdel` ではなく `deluser` を使うべき」と書かれています．`deluser` は `userdel` を内部で呼ぶ Perl 製のラッパーで，`sudo deluser --remove-home <user>` が `userdel -r` に相当します．ホームディレクトリ以外のファイルも消す `--remove-all-files` や，削除前に退避する `--backup` も使えます．
+
+### primary group も削除されるか
+
+`userdel` の対象ファイルには `/etc/group` と `/etc/gshadow` が含まれますが，これは主に**ほかのグループのメンバー一覧からそのユーザーを外す**ためです．ユーザーの primary group そのものを消すかどうかは，次の条件で別に判定されます．
+
+1. `/etc/login.defs` が `USERGROUPS_ENAB yes`（Ubuntu の既定）
+2. ユーザーと同じ名前のグループが存在する
+3. そのグループが削除するユーザーの primary group である（GID が `/etc/passwd` の4番目のフィールドと一致する）
+4. そのグループにサブメンバーがおらず，ほかのユーザーの primary group にもなっていない
+
+`useradd testuser` や `adduser testuser` で普通に作ったユーザーは，同名のグループが自動で作られて primary group になります（ユーザープライベートグループ）．そのため，ほかのユーザーをそのグループに入れていなければ，`userdel` だけでグループまで消えます．
+
+[実際に確かめる]{.mini-section}
+
+`testservice` ユーザーで確かめます．削除前に，`testservice` グループを使っているユーザーを確認します．
+
+```bash
+% # プライマリグループとして使っているユーザー
+% gid=$(getent group testservice | cut -d: -f3)
+% getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}'
+testservice
+
+% # サブグループのメンバー
+% getent group testservice
+testservice:x:999:
+```
+
+- primary group として使っているのは `testservice` 本人だけ
+- `testservice:x:999:` の4番目のフィールドが空なので，サブメンバーはいない
+
+つまり4つの条件をすべて満たしています．この状態でユーザーを削除します．
+
+```bash
+% sudo userdel -r testservice
+userdel: testservice mail spool (/var/mail/testservice) not found
+userdel: testservice home directory (/home/testservice) not found
+```
+
+2行のメッセージは，`-r` で消そうとしたメールスプールとホームディレクトリがもともと存在しなかったことを知らせる警告です．ユーザーの削除自体は完了しています．削除後に同じ確認をすると，どちらも何も返しません．
+
+```bash
+% gid=$(getent group testservice | cut -d: -f3)
+% getent passwd | awk -F: -v g="$gid" '$4 == g {print $1}'
+% getent group testservice
+%
+```
+
+`getent group testservice` が何も返さないので，`groupdel` を実行していないのに `testservice` グループも `/etc/group` から消えたことがわかります．
+
+### ユーザーを削除する
+
+上の一覧に残っているテスト用ユーザー `testuser` を削除する流れを例にします．
+
+![userdel によるユーザー削除の5ステップ](figures/userdel-steps.svg)
+
+[1. 対象ユーザーを確認する]{.mini-section}
+
+```bash
+% getent passwd testuser
+testuser:x:1001:1001::/home/testuser:/bin/sh
+```
+
+存在しないユーザー名を渡すと何も表示されず，終了ステータスが `2` になります．
+
+[2. ログイン中のプロセスと cron ジョブを止める]{.mini-section}
+
+ユーザーのプロセスが動いていると `userdel` は削除を拒否します（終了ステータス `8`）．先にパスワードをロックして新しいログインを止め，残っているプロセスを終了させます．
+
+```bash
+# ログイン状況と実行中のプロセスを確認
+who | grep testuser
+pgrep -u testuser -l
+
+# 新規ログインを止めてからプロセスを終了
+sudo usermod -L testuser
+sudo pkill -u testuser
+```
+
+`userdel` はそのユーザーの cron ジョブを消しません（`/etc/login.defs` の `USERDEL_CMD` で削除用スクリプトを指定した場合を除く）．登録があれば先に消しておきます．
+
+```bash
+sudo crontab -l -u testuser
+sudo crontab -r -u testuser
+```
+
+[3. 削除する]{.mini-section}
+
+root 権限なしで実行すると，次のように失敗します．
+
+```bash
+% userdel -r testuser
+userdel: Permission denied.
+userdel: cannot lock /etc/passwd; try again later.
+```
+
+`userdel` は書き換えの前に `/etc/passwd` のロックファイルを作りますが，一般ユーザーには `/etc` への書き込み権限がないためロックを取れません．2行目は「他のプロセスが使っている」と読めますが，原因は1行目の `Permission denied` です．`sudo` を付けて実行します．
+
+```bash
+sudo userdel -r testuser
+```
+
+`userdel: testuser mail spool (/var/mail/testuser) not found` と表示されることがありますが，メールスプールがもともと無かっただけなので問題ありません．
+
+[4. 削除できたか確認する]{.mini-section}
+
+```bash
+getent passwd testuser; echo "exit=$?"   # 何も表示されず exit=2
+getent group testuser                    # 同名グループも消えている
+ls -d /home/testuser                     # -r を付けたので存在しない
+```
+
+[5. 残ったファイルを探す]{.mini-section}
+
+`-r` で消えるのはホームディレクトリとメールスプールだけです．`/tmp` や共有ディレクトリなど，ほかの場所にそのユーザーが作ったファイルは残り，所有者が数値の UID のまま表示されるようになります．持ち主のいないファイルは `find` で探せます．
+
+```bash
+sudo find / -xdev -nouser -ls 2>/dev/null
+# UID を指定して探す場合
+sudo find / -xdev -uid 1001 -ls 2>/dev/null
+```
+
+後で同じ UID のユーザーを作ると，これらのファイルは新しいユーザーの持ち物になります．不要なら削除し，必要なら `chown` で持ち主を付け替えておきます．
+
+::: {#exm- .custom_problem }
+### 複数のテストユーザーをまとめて削除する
+
+一覧で見つけた `test`〜`test05` のようなテスト用ユーザーは，ループでまとめて削除できます．
+
+```bash
+for u in test test01 test02 test03 test04 test05; do
+  sudo userdel -r "$u" || echo "failed: $u (exit=$?)"
+done
+```
+
+:::
+***
+
+## 削除ログの確認
+
+`userdel` は実行結果を syslog の `auth` facility に記録します．Ubuntu では systemd-journald と rsyslog の両方にログが届くので，`journalctl` と `/var/log/auth.log` のどちらでも確認できます．どちらも `adm` グループに入っていれば `sudo` なしで読めます．
+
+![userdel のログは journald を経由して journal と auth.log の両方に届く](figures/userdel-log-flow.svg)
+
+### userdel のログを見る
+
+[journalctl で確認する]{.mini-section}
+
+`-t` で syslog の識別子（ここでは `userdel`）を指定すると，`userdel` が出したログだけに絞れます．`--since` で期間も指定できます．
+
+```bash
+% journalctl -t userdel --since "2026-12-20 22:00"
+Dec 20 22:24:37 myhost userdel[62122]: delete user 'testservice3'
+Dec 20 22:24:37 myhost userdel[62122]: removed group 'testservice3' owned by 'testservice3'
+Dec 20 22:24:37 myhost userdel[62122]: removed shadow group 'testservice3' owned by 'testservice3'
+Dec 20 22:24:40 myhost userdel[62158]: delete user 'testservice5'
+Dec 20 22:24:40 myhost userdel[62158]: removed group 'testservice5' owned by 'testservice5'
+```
+
+`userdel[62086]` の数字はプロセス ID です．同じ番号の行が1回の `userdel` 実行に対応します．
+
+[/var/log/auth.log で確認する]{.mini-section}
+
+rsyslog が書き出すファイルを `grep` しても同じ記録が見つかります．こちらには，`sudo` 経由で実行したコマンドの記録も同じファイルに並びます．
+
+```bash
+% grep -E 'userdel|groupdel' /var/log/auth.log
+2026-12-20T21:39:13.066882+09:00 myhost sudo:   kirby : TTY=pts/0 ; PWD=/home/kirby ; USER=root ; COMMAND=/usr/sbin/userdel -r systemtest2
+2026-12-20T21:39:13.105803+09:00 myhost userdel[31545]: delete user 'systemtest2'
+2026-12-20T21:39:13.106706+09:00 myhost userdel[31545]: removed group 'systemtest2' owned by 'systemtest2'
+2026-12-20T21:39:13.106794+09:00 myhost userdel[31545]: removed shadow group 'systemtest2' owned by 'systemtest2'
+2026-12-20T21:39:28.873225+09:00 myhost sudo:   kirby : TTY=pts/0 ; PWD=/home/kirby ; USER=root ; COMMAND=/usr/sbin/userdel -r ppp
+2026-12-20T21:39:28.922823+09:00 myhost userdel[31581]: delete user 'ppp'
+2026-12-20T21:39:28.923741+09:00 myhost userdel[31581]: removed group 'ppp' owned by 'ppp'
+2026-12-20T21:39:28.923821+09:00 myhost userdel[31581]: removed shadow group 'ppp' owned by 'ppp'
+```
+
+`/var/log/auth.log` は定期的にローテートされ，古いログは `auth.log.1`, `auth.log.2.gz` のように別ファイルへ移ります．過去分までまとめて探すときは，圧縮ファイルも読める `zgrep` を使います．
+
+```bash
+zgrep -h -E 'userdel|groupdel' /var/log/auth.log*
+```
+
+[ログの読み方]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| メッセージ | 意味 |
+|---|---|
+| `delete user 'X'` | `/etc/passwd` と `/etc/shadow` からユーザー X を削除した |
+| `removed group 'X' owned by 'X'` | `/etc/group` から X の primary group を削除した |
+| `removed shadow group 'X' owned by 'X'` | `/etc/gshadow` から同じグループを削除した |
+| `delete 'X' from group 'Y'` | ほかのグループ Y のサブメンバーから X を外した |
+
+::::
+
+`removed group` の行は，[primary group も削除されるか](#primary-group-も削除されるか) で挙げた条件を満たしたときだけ出ます．この行があればグループも消えています．`delete user` しか出ていなければ，グループは残っています．
+
+### 誰が実行したかは sudo のログで見る
+
+`userdel` のログには実行したユーザーが残りません．`sudo` 側の記録と照らし合わせます．
+
+```bash
+% journalctl -t sudo | grep -E 'deluser|userdel'
+sudo: kirby : TTY=pts/0 ; PWD=/home/kirby ; USER=root ; COMMAND=/usr/sbin/deluser --remove-home testuser
+```
+
+（先頭の日時とホスト名は省略しています．）
+
+- `kirby`: `sudo` を実行したユーザー
+- `TTY` / `PWD`: 実行した端末とカレントディレクトリ
+- `USER=root`: コマンドを実行した権限
+- `COMMAND`: 実際に実行したコマンド
+
+ここで `deluser` と `userdel` のどちらで消したのかも区別できます．`deluser` は内部で `userdel` を呼ぶので，どちらで消しても `userdel` のログは残ります．`sudo` の行と `userdel` の行は，前述の `auth.log` の例のように時刻で対応づけます．
+
+::: {.callout-warning}
+## root シェルから実行した場合は追えない
+
+`sudo -i` や `sudo su -` で root シェルに入ってから `userdel` を実行すると，`sudo` のログに残るのは `sudo -i` などのシェル起動だけです．どのコマンドを実行したかは `sudo` のログからはわかりません．
+
+:::
+
+### auditd を入れている場合
+
+shadow（`userdel` の実装）は Linux の audit にも記録を送るので，auditd を入れていれば `ausearch` でも検索できます．auditd は Ubuntu の既定ではインストールされていないので，使う場合は `sudo apt install auditd` で入れます．
+
+```bash
+sudo ausearch -m DEL_USER,DEL_GROUP -i --start today
+```
+
+- `-m DEL_USER,DEL_GROUP`: ユーザー削除・グループ削除のイベントだけに絞る
+- `-i`: UID などの数値をユーザー名に変換して表示する
+- `--start today`: 今日の分だけを表示する
+
+audit の記録には，ログイン時のユーザーを表す `auid` が付きます．`auid` は `sudo` や `su` で root になっても変わらないので，root シェルから実行した場合でも，もともと誰がログインして削除したのかを追えます．
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: UID (User ID)
+    description: |
+      カーネルがユーザーを識別するための整数．ファイルの所有者やプロセスの実行者は名前ではなく UID で記録されるため，ユーザーを削除しても UID を持つファイルは残り，`ls -l` では所有者が数値で表示される．0 は root に予約されている．
+
+  - def: nobody
+    description: |
+      どの実ユーザーにも対応しない特殊なユーザーで，UID は 65534．NFS で root からのアクセスを権限のないユーザーとして扱うときや，権限を最小にしてプロセスを動かすときに使う．UID が 1000 以上なので，`$3 >= 1000` だけで一般ユーザーを絞り込むと混ざる．
+
+  - def: ネームサービススイッチ (NSS, Name Service Switch)
+    description: |
+      glibc が名前情報（ホスト名，ユーザー，グループなど）をどの情報源から，どの順で引くかを切り替える仕組み．設定は `/etc/nsswitch.conf` に書き，`passwd: files systemd` なら `/etc/passwd` → systemd の順に引く．LDAP や SSSD を設定すると，ネットワーク上のディレクトリにあるユーザーも同じ方法で引ける．
+
+  - def: getent
+    description: |
+      NSS を通してユーザー，グループ，ホストなどのデータベースを引くコマンド．`getent passwd` はローカルの `/etc/passwd` に加え，NSS に設定された他の情報源のユーザーもまとめて表示する．`getent passwd <name>` のようにキーを渡すと1件だけ引き，見つからなければ終了ステータス 2 を返す．
+
+  - def: GECOS フィールド
+    description: |
+      `/etc/passwd` の5番目のフィールドで，ユーザーの氏名や連絡先を入れるコメント欄．慣習として「氏名,部屋番号,勤務先電話,自宅電話,その他」をカンマ区切りで書く．`adduser` は対話的にこれらを聞くので `kirby,,,` のような値になり，`useradd` は既定で空にする．
+
+  - def: nologin
+    description: |
+      ログインを拒否するためのシェル（`/usr/sbin/nologin`）．ログインシェルに設定すると，ログインしようとしたときにメッセージを表示して終了するため，対話ログインできない．サービス用アカウントに設定し，プロセスの実行者としてだけ使う．
+
+  - def: USERGROUPS_ENAB
+    description: |
+      `/etc/login.defs` の設定で，`yes` のとき `useradd` はユーザーと同名のグループ（ユーザープライベートグループ）を作り，`userdel` はそのグループにメンバーが残っていなければ一緒に削除する．Ubuntu の既定は `yes`．
+
+  - def: メールスプール (mail spool)
+    description: |
+      ローカルに届いたユーザー宛てメールを保存するファイルで，Ubuntu では `/var/mail/<user>`．場所は `/etc/login.defs` の `MAIL_DIR` で決まる．`userdel -r` はホームディレクトリと一緒にこれも消し，ファイルがなければ「mail spool not found」と表示するが，削除自体は成功している．
+
+```
+
+:::
+
+
+
+References
+----------
+- [LinuxにおけるUserとGroup](../2025-01-10-list-up-users/#linuxにおけるuserとgroup)
+- [userdel(8) - Ubuntu Manpage](https://manpages.ubuntu.com/manpages/noble/man8/userdel.8.html)
+- [deluser(8) - Ubuntu Manpage](https://manpages.ubuntu.com/manpages/noble/man8/deluser.8.html)
