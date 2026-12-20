@@ -1,0 +1,62 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=4.4cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ext/.style={draw=darkgray, dashed, fill=white, rounded corners=3pt,
+                align=center, inner sep=5pt},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south west, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    warn/.style={font=\footnotesize, text=crimsonred, align=center},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- 上段：chsh 実行時 ----
+  \node[block] (user) at (0,0) {\textbf{ユーザー}\\\texttt{chsh -s /usr/bin/zsh}};
+  \node[block] (chsh) at (6.4,0) {\textbf{chsh}\\① パスワード認証（PAM）\\② /etc/shells に載っているか確認};
+  \node[accent, minimum width=5.0cm] (passwd) at (13.0,0)
+    {\textbf{/etc/passwd}\\\texttt{ryo:x:1000:1000::/home/ryo:}\\\texttt{/usr/bin/zsh} ← 第7フィールド};
+
+  \node[warn, below=2mm of user] (unote) {いま動いているシェルと\\SHELL 変数はそのまま};
+
+  \draw[wire] (user) -- node[midway, above, sig] {実行} (chsh);
+  \draw[wire] (chsh) -- node[midway, above, sig] {書き換え} (passwd);
+
+  % 代替手段（root で直接編集）
+  \node[ext] (vipw) at (13.0,2.6) {\texttt{sudo vipw}\\\texttt{sudo usermod -s …}};
+  \node[note, anchor=west] at (vipw.east) {chsh が効かない\\ときの代替手段};
+  \draw[->, draw=darkgray, dashed] (vipw) -- (passwd);
+
+  % ---- 下段：次回ログイン時 ----
+  \node[block] (login) at (13.0,-4.6) {\textbf{ログイン処理}\\login / gdm / sshd};
+  \node[block] (shell) at (6.4,-4.6) {\textbf{ログインシェル起動}\\\texttt{SHELL=/usr/bin/zsh} を設定};
+  \node[block] (child) at (0,-4.6) {\textbf{子プロセス}\\端末・エディタ・スクリプト};
+
+  \node[note, below=2mm of shell] (snote) {SHELL＝ログインシェルの記録\\（今動いているシェルとは限らない）};
+  \node[note, below=2mm of child] (cnote) {環境変数として SHELL を引き継ぐ};
+
+  \draw[wire] (passwd) -- node[pos=0.5, right, sig, align=left] {getpwnam() で\\第7フィールドを読む} (login);
+  \draw[wire] (login) -- node[midway, above, sig] {exec} (shell);
+  \draw[wire] (shell) -- node[midway, above, sig] {fork / exec} (child);
+
+  % ---- ゾーン ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(user)(chsh)(passwd)(unote)] (z1) {};
+    \node[zone, fit=(child)(shell)(login)(snote)(cnote)] (z2) {};
+  \end{scope}
+  \node[zlabel] at (z1.north west) {① chsh 実行時（その場で起きること）};
+  \node[zlabel] at (z2.north west) {② 次回ログイン時};
+\end{tikzpicture}

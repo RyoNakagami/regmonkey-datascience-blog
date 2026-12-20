@@ -1,0 +1,287 @@
+---
+title: "Z shell installation and configuration"
+author: "Ryo Nakagami"
+date: "2020-12-23"
+date-modified: "2026-12-18"
+categories: [shell, Ubuntu, 環境構築]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- `sudo apt install zsh` で入れ，`chsh -s $(which zsh)` でログインシェルを zsh に切り替える
+- `chsh` は `/etc/passwd` を書き換えるだけなので，`$SHELL` に反映されるのは再ログイン後
+- `$SHELL` は「今動いているシェル」ではなく，ログイン時に記録されたログインシェルの環境変数
+- プロンプトには [git-prompt.sh](resources/git-prompt.sh) で git の状態，自作関数で Python / R の仮想環境名を表示する
+
+:::
+
+## Install
+
+
+::: {.callout-note}
+## 方針
+
+1. zsh をインストール
+2. ログインシェル（ログインしたときに最初に起動するシェル）を bash から zsh に切り替える
+
+:::
+
+Ubuntu では apt でインストールできます．
+
+```bash
+$ sudo apt install zsh
+```
+
+バージョンが表示されればインストールは完了です．
+
+```bash
+$ zsh --version
+zsh 5.9 (x86_64-ubuntu-linux-gnu)
+```
+
+### default login shellの設定
+
+`chsh -s` でログインシェルを zsh に変更します．`$(which zsh)` は zsh のフルパス（`/usr/bin/zsh`）に置き換わります．実行するとログインパスワードを聞かれます．
+
+```bash
+$ chsh -s $(which zsh)
+Password: 
+```
+
+`/etc/passwd` に登録されたログインシェルは `getent passwd` で確認できます．行末（第7フィールド）が `/usr/bin/zsh` になっていれば変更は成功です．
+
+```bash
+$ getent passwd "$USER"
+kirby:x:1000:1000:kirby,,,:/home/kirby:/usr/bin/zsh
+```
+
+ただし，この時点ではまだ今のシェルは bash のままです．
+一度ログアウトしてログインし直すと，zsh がログインシェルとして起動し，`$SHELL` も `/usr/bin/zsh` になります．
+
+```bash
+$ echo $SHELL
+/usr/bin/zsh
+```
+
+## Configurations
+
+プロンプトに git のブランチ状態と，Python / R の仮想環境名を表示する設定です．
+表示はこのようになります（1行目の `[…]` が git の状態，2行目の `(.venv)` が仮想環境名）．
+
+```{=html}
+<style>
+  .zsh-prompt-demo {
+    background: #1e1e1e;
+    color: #d0d0d0;
+    padding: 0.8em 1em;
+    border-radius: 6px;
+    line-height: 1.5;
+    overflow-x: auto;
+  }
+  .zsh-prompt-demo .cyan   { color: #06989a; }
+  .zsh-prompt-demo .bold   { font-weight: bold; }
+  .zsh-prompt-demo .byellow{ color: #fce94f; }
+  .zsh-prompt-demo .bcyan  { color: #34e2e2; }
+  .zsh-prompt-demo .red    { color: #ef2929; }
+</style>
+<pre class="zsh-prompt-demo"><span class="cyan">ryo@host</span> <span class="cyan bold">~/blog</span> <span class="byellow">[</span><span class="bcyan">main ≡</span><span class="red"> +0 ~1 -0 !</span><span class="byellow">]</span>
+(.venv) %</pre>
+```
+
+[手順]{.mini-section}
+
+1. git の状態を文字列にするスクリプト [git-prompt.sh](resources/git-prompt.sh) を `~/.config/git-prompt.sh` に置く
+2. 下の設定を `~/.zshrc` に追記する
+3. `source ~/.zshrc` を実行するか，新しいターミナルを開いて反映する
+
+```bash
+mkdir -p ~/.config
+cp git-prompt.sh ~/.config/git-prompt.sh
+```
+
+```zsh
+# Python virtual env
+function virtualenv_info {
+    [ $VIRTUAL_ENV ] && echo '('`basename $VIRTUAL_ENV`') '
+}
+
+# R virtual env (ruv)
+function ruv_info {
+    [ $RUV_ACTIVE ] && echo '(R:'`cat "$RUV_ACTIVE/R-version" 2>/dev/null || echo "ruv"`') '
+}
+
+
+
+#-------------------------------------
+# Prompt setting: Git
+#-------------------------------------
+autoload -Uz add-zsh-hook
+source ~/.config/git-prompt.sh
+setopt PROMPT_SUBST
+
+prompt_setup() {
+    prompt_color1=${1:-'cyan'}
+    prompt_color2=${2:-'cyan'}
+
+    base_prompt="%F{$prompt_color1}%n@%m%f %F{$prompt_color2}%B%~%b%f "
+    git_prompt='$(__posh_git_echo)'
+    post_prompt=$'\n'"$(virtualenv_info)$(ruv_info)%# "
+
+    PROMPT=$base_prompt$git_prompt$post_prompt
+}
+
+add-zsh-hook precmd prompt_setup
+```
+
+[設定内容]{.mini-section}
+
+この設定は，zsh の起動時に1回だけ実行される準備（Step 1〜4）と，プロンプトを表示するたびに繰り返される処理の2つに分かれます．
+
+![起動時に prompt_setup を precmd フックへ登録し，プロンプトを表示するたびに PROMPT を組み立て直して展開する](figures/zsh-prompt-flow.svg){width="100%" fig-align="center"}
+
+各行の役割は次のとおりです．
+
+:::: {.no-border-top-table}
+
+| 設定 | 役割 |
+|---|---|
+| `virtualenv_info` | Python の仮想環境が有効（`$VIRTUAL_ENV` が設定済み）なら，`(.venv) ` のように環境のディレクトリ名を出す |
+| `ruv_info` | R の仮想環境（ruv）が有効（`$RUV_ACTIVE` が設定済み）なら，`(R:<バージョン>) ` を出す．バージョンファイルが読めなければ `(R:ruv) ` |
+| `autoload -Uz add-zsh-hook` | フックを登録する関数 `add-zsh-hook` を使えるようにする |
+| `source ~/.config/git-prompt.sh` | git の状態を文字列で返す関数 `__posh_git_echo` を読み込む |
+| `setopt PROMPT_SUBST` | PROMPT に書いた `$(…)` や `$変数` を，プロンプトを表示するたびに展開する |
+| `prompt_setup` | PROMPT を組み立てる関数 |
+| `add-zsh-hook precmd prompt_setup` | プロンプトを表示する直前（precmd）に毎回 `prompt_setup` を実行する |
+
+::::
+
+`prompt_setup` が組み立てる PROMPT は，次の3つの部品をつなげたものです．
+
+:::: {.no-border-top-table}
+
+| 部品 | 中身 | 表示例 |
+|---|---|---|
+| `base_prompt` | `%n@%m`（ユーザー名@ホスト名）と，太字の `%~`（カレントディレクトリ．ホーム以下は `~` で略記） | `ryo@host ~/blog` |
+| `git_prompt` | `$(__posh_git_echo)` という文字列そのもの | `[main ≡ +0 ~1 -0 !]` |
+| `post_prompt` | 改行 `$'\n'` のあとに仮想環境名と `%#`（一般ユーザーなら `%`，root なら `#`） | `(.venv) %` |
+
+::::
+
+ポイントは `git_prompt` だけがシングルクォートで囲まれていることです．
+シングルクォートの中は展開されないので，PROMPT には `$(__posh_git_echo)` という文字列がそのまま入り，
+`PROMPT_SUBST` によってプロンプトを表示する瞬間に実行されます．
+一方 `post_prompt` はダブルクォートなので，`prompt_setup` を実行した時点で `virtualenv_info` と `ruv_info` の結果が埋め込まれます．
+`prompt_setup` は precmd で毎回呼ばれるため，どちらの書き方でも表示は最新の状態に保たれます．
+
+そのほかの補足です．
+
+- `prompt_setup` は引数で色（`prompt_color1`, `prompt_color2`）を変えられるが，precmd からは引数なしで呼ばれるので常に `cyan` になる
+- `source .venv/bin/activate` は PROMPT の先頭に `(.venv)` を付けるが，直後の precmd で `prompt_setup` が PROMPT を作り直すので消える．そのため `virtualenv_info` で自前で表示している
+- git の表示 `[main ≡ +0 ~1 -0 !]` は，ブランチ名・upstream との差（`≡` 同じ，`↑n` 進んでいる，`↓n` 遅れている）・ファイル数（追加 `+`，変更 `~`，削除 `-`）・未ステージの変更あり（`!`）を表す
+
+
+
+
+
+## Appendix: chsh コマンドと `$SHELL` 変数
+
+::: {#cmd- .custom_command .blog-custom-border}
+### chsh コマンド
+
+- ユーザーのログインシェル（ログイン時に最初に起動するシェル）を変更するコマンド．
+- 実体は `/etc/passwd` の該当ユーザー行の第7フィールドを書き換えるだけで，いま動いているシェルには何もしない．
+
+```bash
+chsh -s /usr/bin/zsh                    # 自分のログインシェルを zsh にする
+getent passwd "$USER" | cut -d: -f7     # 書き換わったか確認 → /usr/bin/zsh
+```
+
+- 一般ユーザーが指定できるのは `/etc/shells` に載っているシェルだけ．
+- 載っていないパスを渡すと `chsh: /usr/local/bin/zsh is an invalid shell` のように拒否される
+- 変更が効くのは**次回ログインから**
+
+:::
+
+![chsh は /etc/passwd を書き換えるだけで，SHELL 変数に反映されるのは次回ログイン時](figures/chsh-flow.svg){width="100%" fig-align="center"}
+
+[`$SHELL` とは何か]{.mini-section}
+
+::: {#def- .custom_problem .blog-custom-border}
+### `$SHELL` 環境変数
+
+- **ログイン時に `/etc/passwd` から読まれたログインシェルのパス**を記録した環境変数
+
+:::
+
+
+`login`・`gdm`・`sshd` などのログイン処理がユーザー情報を読んで `SHELL` を設定し，そのシェルを起動します．
+以降の子プロセス（ターミナル，エディタ，スクリプト）はこの値をそのまま引き継ぐだけなので，
+
+- `chsh` 直後のシェルで `echo $SHELL` しても，まだ古い値（`/bin/bash` など）が出る
+- bash の中から `zsh` と打って zsh を起動しても，`$SHELL` は `/bin/bash` のまま
+
+という挙動になります．状態を確かめるときは，見たいものに応じてコマンドを使い分けます．
+
+:::: {.no-border-top-table}
+
+| 確認したいこと | コマンド |
+|---|---|
+| 次回ログイン時に起動するシェル（設定値） | `getent passwd "$USER"`（行末の第7フィールド） |
+| 今回ログインしたときのシェル | `echo $SHELL` |
+| 今まさに動いているシェル | `echo $0` または `ps -p $$ -o comm=` |
+
+::::
+
+
+::: {.callout-note}
+### 環境変数とシェル変数
+
+シェルが扱う変数には次の2種類があり，違いは**子プロセスに引き継がれるかどうか**です．
+
+:::: {.no-border-top-table}
+
+| 種類 | 作り方 | 有効範囲 | 子プロセスへ |
+|---|---|---|---|
+| シェル変数 | `FOO=1` のように代入するだけ | そのシェルの中だけ | 渡らない |
+| 環境変数 | `export BAR=2` のように `export` する | プロセスの環境（environment）に登録される | fork / exec のときにコピーされる |
+: {tbl-colwidths="[19,27,27,27]"}
+::::
+
+![子プロセスに渡るのは環境変数だけで，シェル変数は親シェルの中に留まる](figures/env-vs-shell-var.svg){width="100%" fig-align="center"}
+
+```bash
+FOO=1           # シェル変数
+export BAR=2    # 環境変数
+bash -c 'echo "FOO=$FOO BAR=$BAR"'   # 子プロセスの bash で表示
+# FOO= BAR=2    ← FOO は子に届いていない
+```
+
+- 子プロセスが受け取るのは環境変数の**コピー**なので，子の中で値を書き換えても親のシェルには反映されない
+- `~/.zshrc` のような設定ファイルを `zsh ~/.zshrc` ではなく `source ~/.zshrc` で読み込むのは，子プロセスを作らず今のシェルの中で実行させるため
+
+どちらに属しているかは，次のコマンドで確かめられます．
+
+- `printenv` / `env`: 環境変数だけを表示する
+- `set`: シェル変数と環境変数をまとめて表示する
+
+`SHELL` はログイン処理が設定する環境変数なので，ログインシェルから起動したすべての子プロセスに同じ値がコピーされます．
+`chsh` で `/etc/passwd` を書き換えても，すでに配られたコピーは書き換わらないため，`$SHELL` が新しい値になるのは次回ログイン時です．
+
+:::
+
+
+
+
+
+
+References
+----------
+- [Z shell installation and configuration](https://ryonakagami.github.io/2020/12/23/ubuntu-zshsetup/)

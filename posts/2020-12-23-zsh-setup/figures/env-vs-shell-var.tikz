@@ -1,0 +1,45 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.5cm, minimum width=5.0cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\bfseries, text=navy},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    warn/.style={font=\footnotesize, text=crimsonred, align=center},
+    wire/.style={->, draw=navy},
+  ]
+
+  % ---- 親プロセス ----
+  \node[block]  (sv) at (0, 1.3) {\textbf{シェル変数}\\\texttt{FOO=1}\\そのシェルの中だけで有効};
+  \node[accent] (ev) at (0,-1.3) {\textbf{環境変数}\\\texttt{BAR=2}\quad\texttt{PATH}\quad\texttt{SHELL}\\子プロセスに渡される};
+  \draw[wire] (sv) -- node[midway, right, sig] {\texttt{export} で環境変数になる} (ev);
+
+  % ---- 子プロセス ----
+  \node[ng]     (ng)  at (9.0, 1.3) {\textbf{シェル変数}\\\texttt{FOO} は存在しない};
+  \node[accent] (ev2) at (9.0,-1.3) {\textbf{環境変数（コピー）}\\\texttt{BAR=2}\quad\texttt{PATH}\quad\texttt{SHELL}};
+
+  \draw[wire] (ev) -- node[midway, above, sig] {fork / exec で複製} (ev2);
+  \draw[->, draw=crimsonred, dashed] (sv) -- node[midway, above, warn] {渡らない} (ng);
+
+  % ---- ゾーン ----
+  \begin{scope}[on background layer]
+    \node[zone, fit=(sv)(ev)] (zp) {};
+    \node[zone, fit=(ng)(ev2)] (zc) {};
+  \end{scope}
+  \node[zlabel] at (zp.north) {親プロセス（ログインシェル）};
+  \node[zlabel] at (zc.north) {子プロセス（\texttt{bash -c …}・スクリプト）};
+  \node[warn, below=2mm of zc] {子で値を変えても親には戻らない};
+\end{tikzpicture}
