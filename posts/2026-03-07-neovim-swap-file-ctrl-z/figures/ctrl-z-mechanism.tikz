@@ -1,0 +1,47 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.5cm, minimum width=3.2cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    ng/.style={block, draw=crimsonred, fill=mistyrose},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt, align=center},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- 上段：端末で起きること ----
+  \node[block]  (key)  at (-0.6,0)    {Ctrl+z を押す\\{\footnotesize （ノーマルモード）}};
+  \node[accent] (stop) at (4.6,0)  {\textbf{nvim ① が停止}\\{\footnotesize PID 862522・STAT T}};
+  \node[block]  (zsh)  at (9.2,0)  {シェルに戻る\\\texttt{zsh: suspended}};
+  \node[block]  (open) at (13.8,0) {もう一度開く\\\texttt{nvim README.md}};
+
+  \foreach \n/\s in {key/編集中, stop/終了ではなく停止, zsh/終了したように見える, open/nvim ②} {
+    \node[step, above=2mm of \n] {\s};
+  }
+
+  \draw[wire] (key) -- node[midway, above, sig] {SIGTSTP} (stop);
+  \draw[wire] (stop) -- (zsh);
+  \draw[wire] (zsh) -- (open);
+
+  % ---- 下段：残っているもの ----
+  \node[block] (swap) at (4.6,-3.6)  {スワップファイル\\\texttt{README.md.swp}\\{\footnotesize 未保存の編集と PID を記録}};
+  \node[ng]    (e325) at (13.8,-3.6) {\textcolor{crimsonred}{\textbf{E325: ATTENTION}}};
+  \node[block] (disk) at (19.0,-3.6) {README.md\\{\footnotesize （ディスク上）}};
+
+  \draw[wire] (stop) -- node[midway, right, sig] {終了しないので\\削除されない} (swap);
+  \draw[wire] (open) -- node[midway, right, sig] {同名のスワップを\\見つける} (e325);
+  \draw[wire] (swap) -- node[midway, above, sig] {PID 862522 が生きている\\→ STILL RUNNING，modified: YES} (e325);
+  \draw[wire] (disk) -- node[midway, above, sig] {NEWER than\\swap file!} (e325);
+
+  \node[sig, below=2mm of disk] {スワップより後に\\更新されている};
+\end{tikzpicture}

@@ -1,0 +1,65 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.8cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    card/.style={block, fill=white},
+    zone/.style={draw=paleskyblue, fill=none, rounded corners=8pt, inner sep=10pt},
+    zlabel/.style={anchor=south, font=\large\bfseries, text=navy},
+    step/.style={font=\small\bfseries, text=azureblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt, align=center},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+  % ブロック
+  \node[accent] (py)   at (0,0)    {\textbf{.py}（正本）\\編集はここだけ};
+  \node[block]  (lrev) at (5.4,0)  {\textbf{ロジックのレビュー}\\Pull Request の差分};
+  \node[card]   (nb)   at (12.8,0) {\textbf{.ipynb}（閲覧用）\\.py から作る};
+  \node[block]  (rrev) at (18.2,0) {\textbf{結果のレビュー}\\実行済みの notebook};
+
+  % 補足
+  \node[note, anchor=north] at ([xshift=0.5cm, yshift=-3mm]py.south) {Git に commit する};
+  \node[note, below=3mm of lrev] {抽出条件・結合キー\\欠損処理・集計の定義は\\正しいか};
+  \node[note, below=3mm of nb] {Git に commit しない\\\textcolor{crimsonred}{直接編集しない}\\\textcolor{crimsonred}{（次の変換で消える）}};
+  \node[note, anchor=north] at ([xshift=-0.4cm, yshift=-3mm]rrev.south) {件数・分布・図表は\\妥当か，結論は\\出力と合っているか};
+
+  % ゾーン
+  \coordinate (ztop) at (0,2.1);
+  \coordinate (zbot) at (0,-2.5);
+  \begin{scope}[on background layer]
+    \node[zone, fit=(py)(lrev)(py |- ztop)(py |- zbot)] (zl) {};
+    \node[zone, fit=(nb)(rrev)(nb |- ztop)(nb |- zbot)] (zr) {};
+  \end{scope}
+  \node[zlabel] at (zl.north) {ロジックは .py で確認};
+  \node[zlabel] at (zr.north) {結果は .ipynb で確認};
+  \node[step] at ($(lrev.north)+(0.6,1.0)$) {① 先に見る};
+  \node[step] at ($(rrev.north)+(0.6,1.0)$) {② 次に見る};
+
+  % 主経路
+  \draw[wire] (py) -- node[sig, above] {commit} (lrev);
+  \draw[wire] (lrev) -- node[sig, above] {全セルを実行} node[sig, below] {同じ commit の\\.py から} (nb);
+  \draw[wire] (nb) -- (rrev);
+
+  % ロジックへの指摘（上の戻り）
+  \draw[wire] ([xshift=-0.6cm]lrev.north) -- ++(0,1.0) -| node[sig, pos=0.25, above] {指摘} (py.north);
+
+  % 結果への指摘（下の戻り）
+  \coordinate (loopy) at (0,-3.3);
+  \draw[wire] ([xshift=1.5cm]rrev.south) |- ([xshift=-1.5cm]py.south |- loopy)
+    node[sig, pos=0.75, below] {結果への指摘も .py で直す} -- ([xshift=-1.5cm]py.south);
+
+  % 脚注
+  \node[note, anchor=north] at ($(lrev.south)!0.5!(nb.south) + (0,-3.35)$)
+    {※ 集計の定義が誤っていれば，図表がもっともらしくても結論は使えない．だからロジック → 結果の順に見る};
+\end{tikzpicture}

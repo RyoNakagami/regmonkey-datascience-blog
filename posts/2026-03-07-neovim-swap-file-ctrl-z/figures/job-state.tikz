@@ -1,0 +1,51 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    auto, >={Latex[length=2.6mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    block/.style={draw=navy, fill=aliceblue, rounded corners=3pt,
+                  align=center, minimum height=1.3cm, minimum width=3.2cm, inner sep=5pt},
+    accent/.style={block, fill=paleskyblue},
+    sig/.style={font=\footnotesize, text=darkgray, inner sep=2pt},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    wire/.style={->, draw=navy},
+  ]
+  % ---- 状態 ----
+  \node[block]  (fg) at (4,0)     {フォアグラウンド\\（実行中）};
+  \node[block]  (bg) at (4,-3.6)  {バックグラウンド\\（実行中）};
+  \node[accent] (st) at (10.8,0)  {\textbf{停止中}};
+
+  % ---- 開始・終了 ----
+  \node[circle, fill=navy, minimum size=0.3cm, inner sep=0pt] (start) at (0,-1.8) {};
+  \node[circle, draw=navy, fill=white, minimum size=0.42cm, inner sep=0pt] (end) at (4,1.9) {};
+  \node[circle, fill=navy, minimum size=0.24cm, inner sep=0pt] at (end) {};
+
+  \draw[wire] (start) |- node[pos=0.75, above, sig] {\texttt{command}} (fg.west);
+  \draw[wire] (start) |- node[pos=0.75, below, sig] {\texttt{command \&}} (bg.west);
+  \draw[wire] (fg) -- node[midway, right, sig] {終了 / Ctrl+c} (end);
+
+  % ---- FG <-> 停止中 ----
+  \draw[wire] ([yshift=2.5mm]fg.east) -- node[midway, above, sig] {Ctrl+z（SIGTSTP）}
+              ([yshift=2.5mm]fg.east -| st.west);
+  \draw[wire] ([yshift=-2.5mm]st.west) -- node[midway, below, sig] {\texttt{fg \%n}}
+              ([yshift=-2.5mm]st.west -| fg.east);
+
+  % ---- BG -> FG ----
+  \draw[wire] (bg) -- node[midway, left, sig] {\texttt{fg \%n}} (fg);
+
+  % ---- BG <-> 停止中 ----
+  \draw[wire] ([xshift=-3mm]st.south) |- node[pos=0.75, above, sig] {\texttt{bg \%n}}
+              ([yshift=3mm]bg.east);
+  \draw[wire] ([yshift=-3mm]bg.east) -| node[pos=0.25, below, sig] {端末から読もうとする（SIGTTIN）}
+              ([xshift=3mm]st.south);
+
+  \node[note, above=2mm of st] {Ctrl+z された Neovim\\（\texttt{ps} の STAT は T）};
+\end{tikzpicture}

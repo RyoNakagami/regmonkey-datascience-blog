@@ -1,0 +1,394 @@
+---
+title: "Jupytext 入門: notebook の正本を .py にする"
+author: "Ryo Nakagami"
+date: "2026-12-22"
+date-modified: "2026-12-22"
+categories: [coding, python, agent]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+:::{.padding-left-10}
+
+```bash
+# A.py → B.ipynb（全セルを実行し，出力も作る）
+uv run jupytext --from py:percent --to ipynb --set-kernel python3 --execute analysis/A.py -o notebooks/A.ipynb
+```
+
+:::
+
+- `.py` を Git 管理対象とし，`.ipynb` は Jupytext でそこから生成する派生物として扱う．こうすると，レビュー・lint・agent の編集を普通の Python コードと同じ手順で `.py` に対して行える
+- Jupytext は `uv add --dev` でプロジェクトに入れ，`uv run` で使う．`uvx` / `uv tool` は単発・個人用の補助に回す
+- agent に `.py` を編集させると，コードを読む・直す部分のトークンが約 1/3〜1/5 になる
+- `pyproject.toml` に以下のラインを追記する
+
+:::{.padding-left-10}
+
+```ini
+[tool.jupytext]
+formats = "ipynb,py:percent"
+```
+
+:::
+
+:::
+
+## Jupytextとは
+
+::: {#def- .custom_problem .blog-custom-border}
+### Jupytext
+
+- [Jupytext](https://jupytext.org/) は notebook とテキストファイルを相互変換するツール
+-  1つの notebook を `.py`（入力のみ）と `.ipynb`（入力＋出力）の2ファイルで同期して持つことが可能 = ペアリング機能
+
+:::
+
+![ペアリングの全体像．以降の設定例はすべてこの構成を前提とする．](./figures/jupytext-pairing.svg)
+
+
+### 導入方法と使い方
+
+プロジェクトの開発用依存に入れます．`--execute` でセルを実行するなら `nbconvert` も必要です．
+
+```bash
+uv add --dev jupytext ipykernel
+uv add --dev nbconvert  # --execute を使う場合
+```
+
+`pyproject.toml` にペアリングの設定を書くと，同じディレクトリに `A.py` と `A.ipynb` のペアが作られます．
+
+```toml
+[tool.jupytext]
+formats = "ipynb,py:percent"
+```
+
+[使うコマンド]{.mini-section}
+
+```bash
+# 既存の .ipynb から .py を作る（以降はペアとして同期される）
+uv run jupytext --sync A.ipynb
+
+# .py を編集したら .ipynb に反映する（セルは実行しない）
+uv run jupytext --sync A.py
+
+# .py から全セルを実行し，出力付きの .ipynb を作る
+uv run jupytext --sync --set-kernel python3 --execute A.py
+
+# 一方向に変換する（ペア設定を使わず出力先を指定）
+uv run jupytext --to ipynb A.py -o B.ipynb
+```
+
+### 主な機能
+
+| やりたいこと | コマンド | 補足 |
+|---|---|---|
+| 同期 | `jupytext --sync F` | ペアがなければ作る |
+| 実行して同期 | `jupytext --sync --execute F` | nbconvert と kernel が必要 |
+| 一方向の変換 | `jupytext --to py:percent F.ipynb` | `.ipynb` への変換で出力を残すなら `--update` |
+| 外部ツールで整形 | `jupytext --sync --pipe 'ruff format {}' F` | 結果を両方のファイルへ書き戻す |
+| 外部ツールで検査 | `jupytext --check 'ruff check {}' F` | ファイルは変えない |
+| 往復変換の確認 | `jupytext --test F.ipynb --to py:percent` | 既存 notebook の移行前に使う |
+| ペアの場所を表示 | `jupytext --paired-paths F` | script から相手を探すときに使う |
+
+### 形式の選び方
+
+標準は `py:percent` にします．VS Code や PyCharm も `# %%` をセルとして扱います．
+
+| 形式 | 向く用途 | 注意 |
+|---|---|---|
+| `py:percent` | コード中心の分析 | Markdown は行コメントになる |
+| `py:light` | セル記号を減らしたいとき | 空行でセルが分かれるため，整形や agent の編集で境界が動きやすい |
+| `md:myst` / `md` | 文章中心の資料 | コードの検査は `--check` 経由になる |
+| `qmd` | Quarto の記事・レポート | Quarto 本体が必要 |
+| `py:marimo` | marimo への移行 | marimo 0.16.3 以上．同じ変数を複数回定義すると接尾辞が付く |
+
+### 実行時はkernelの指定をする
+
+
+::: {.callout-note}
+### `--set-kernel` を指定する
+
+- エディタや agent が書いた `.py` から，実行済みの `.ipynb` を作るときは `--set-kernel` を付ける
+
+:::{.padding-left-10}
+
+```bash
+uv run jupytext --from py:percent --to ipynb --set-kernel python3 --execute analysis/A.py -o notebooks/A.ipynb
+```
+
+
+:::
+
+:::
+
+`--set-kernel` を外すと，uv の環境では次のエラーで止まります．
+
+```bash
+ValueError: No kernel found that matches the current python executable /path/to/project/.venv/bin/python
+```
+
+![--set-kernel の有無で，kernel の選び方が「照合による自動選択」と「名前による指定」に分かれる．](./figures/set-kernel-mechanism.svg)
+
+- `kernelspec` が無いまま `--execute` すると，jupytext は kernel を自動で選ぶ．このとき，kernel の起動コマンド（`kernel.json` の `argv[0]`）が，いま jupytext を動かしている Python（`sys.executable`）と同じファイルかを確かめる
+- uv の `.venv` に ipykernel が置く `kernel.json` では，`argv[0]` が絶対パスではなく `"python"` というコマンド名になっている．そのため同じファイルと判定できず，該当する kernel なしで止まる
+- `--set-kernel python3` を付けると，この照合をせずに名前で kernel を決め，`kernelspec` を `.ipynb` のメタデータに書き込む．kernel は `python -m ipykernel_launcher` として PATH から起動され，`uv run` が `.venv/bin` を PATH の先頭に置くので，プロジェクトの Python で実行される
+
+毎回付けるのが面倒なら，新しい `.py` を作ったときに `uv run jupytext --set-kernel python3 analysis/A.py` を1回だけ実行します．`.py` の先頭のヘッダに `kernelspec` が書き込まれるので，以降は `--set-kernel` なしの `--execute` や `--sync --execute` でも実行できます．
+
+::: {#exm- .custom_problem }
+### `uv run jupytext --set-kernel python3 analysis/A.py` 実行時にヘッダに付与される情報
+
+```py
+# ---
+# jupyter:
+#   jupytext:
+#     cell_metadata_filter: tags,-all
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.8
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+
+```
+
+:::
+***
+
+## Why Jupytext
+
+::: {.callout-note}
+## 基本方針：ロジックは `.py`，結果は `.ipynb` でレビューする
+
+| | `.py` | `.ipynb` |
+|---|---|---|
+| 役割 | 正本．編集はここだけで行う | `.py` から作る閲覧用のファイル |
+| レビュー観点 | 抽出条件・結合キー・欠損処理・集計の定義は正しいか | 件数・分布・図表は妥当か，結論は出力と合っているか |
+| 見る場所 | Pull Request の差分 | 実行済みの notebook |
+| Git | commit する | commit しない |
+: {tbl-colwidths="[20,40,40]"}
+
+- **ロジック → 結果の順に見る**：集計の定義が誤っていれば，図表がもっともらしくても結論は使えない
+- **同じ commit の `.py` から作った `.ipynb` で結果を見る**：全セルを実行し直してからレビューに出す
+- **結果への指摘も `.py` で直す**：`.ipynb` を直接編集しても，次の変換で消える
+
+:::
+
+![ロジックは `.py` の差分で先に確認し，結果は同じ commit から作った `.ipynb` で確認する．](./figures/review-flow.svg)
+
+[`.py` 中心開発のメリット]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| 場面 | 変わること |
+|---|---|
+| レビュー | 分析ロジックの変更だけが見える．行単位でコメントでき，merge の衝突も読める |
+| データの扱い | 表や図が Git に入らないため，顧客データが出力経由で履歴に残る事故を減らせる（コードに直接書いた値は防げない） |
+| lint | ruff・型検査・grep・エディタ支援・差分レビューがすべて同じファイルで済む |
+| agent | `.ipynb` の JSON や出力を読まずに済み，コンテキストとトークンを節約できる（[Appendix](#appendix-cost)） |
+: {tbl-colwidths="[20,80]"}
+
+::::
+
+## ペアリング機能の注意点
+
+::: {.callout-warning}
+## ペアリングの落とし穴
+
+[1. コードを変えても古い出力が残る]{.mini-section}
+
+集計を `["mean", "std"]` から `["median"]` に書き換えて `--sync` だけ実行すると，新しいコードの下に mean と std の表が残ります．コードと出力を一致させるには `--sync --execute` で再実行します．実行エラーのときは終了コード 1 になり，`.ipynb` は更新されません．
+
+[2. 両方を編集すると，古い方の変更が黙って消える]{.mini-section}
+
+`.py` を編集した後に `.ipynb` も編集して `--sync` すると，警告なし・終了コード 0 で `.py` の変更が上書きされます．「編集する側は1つ」と決め，切り替える前に保存・同期します．Jupyter で開いているときは Reload Notebook from Disk で読み直します．
+
+:::
+
+## 分析レポジトリでの運用Tips
+
+
+::: {.callout-note}
+### 基本方針
+
+- commit + diff確認するのは `.py` だけ．`.ipynb` はcommitしてもよいがdiffでは確認しない
+- Jupytext はプロジェクトに入れる（`uv add --dev jupytext` と `uv run`）
+- agent が編集するのは `.py` だけ．`.ipynb` の直接編集は権限設定で止める
+- 出力を見せる前に全セルを実行する
+
+:::
+
+
+### ディレクトリ構成と設定
+
+```bash
+project/
+├── pyproject.toml   # ペア設定・ruff 設定
+├── uv.lock          # 全員同じ版
+├── analysis/         # 正本．commit する
+│   └── 01_eda.py
+├── notebooks/       # 派生物．gitignore
+│   └── 01_eda.ipynb
+├── src/             # 再利用する関数
+├── tools/           # nbrun.sh
+└── reports/         # 共有する結果
+```
+
+```toml
+# pyproject.toml
+[tool.jupytext]
+formats = "notebooks///ipynb,analysis///py:percent"
+notebook_metadata_filter = "kernelspec,jupytext,-jupytext.text_representation.jupytext_version"
+```
+
+2行目は Jupytext の版番号を `.py` のヘッダに書かない設定です．各自の版の違いだけで差分が出るのを防ぎます．`.gitignore` には `notebooks/` と `.venv/` を入れます．
+
+### agent との分析
+
+![agent は .py を編集し，hook の lint と全セル実行を通してから結論を書き，人がレビューする．](./figures/agent-workflow.svg)
+
+基本方針は「編集は `.py`，結果は実行した出力で確かめる」です．出力は `.ipynb` を直接読ませず，Markdown に書き出して読ませます．表は Markdown に，図は PNG に分かれるので，agent は必要な図だけを開けます．
+
+```bash
+uv run jupytext --sync --execute analysis/01_eda.py
+uv run jupyter nbconvert --to markdown --output-dir reports/01_eda notebooks/01_eda.ipynb
+```
+
+[CLAUDE.md / AGENTS.md に書く規約]{.mini-section}
+
+```markdown
+# 分析コードの扱い（`analysis/`）
+ 
+## 原則
+- 対象は `analysis/` の下の `.py`．`# %%` でセルを区切る（Jupytext percent 形式）．
+- `.py` が正本．編集はここだけで行い，普段の作業も `.py` だけで進める．
+- `.ipynb` は，ユーザーがレポートを依頼したときだけ作る．指定がない限り，読まない・検索しない．直接編集と commit はしない．
+- コマンドはすべてリポジトリ直下で実行する．以下の `<path>` は `analysis/` から始まるパス．
+ 
+## `.py` の書き方
+- 新しい `.py` は `analysis/<テーマ>/` に置く．合うテーマがなければ，名前をユーザーに確認する．
+- 1セル1目的にする．文章は `# %% [markdown]` で書く．
+- `seed`・対象期間・ハイパーパラメータは，先頭の parameters セル（`# %% tags=["parameters"]`）にまとめる．
+- 2つ以上の `.py` で使う処理は `src/` のパッケージに移し，テストを書く．同じフォルダの `.py` を直接 import しない．
+```
+
+### uvx / uv tool / uv add の使い分け
+
+![uvx は使い捨て，uv tool は個人の永続環境，uv add --dev はプロジェクトの .venv に入る．](./figures/uv-install-options.svg)
+
+違いは「Jupytext がどの環境にいるか」です．`uvx` と `uv tool` の環境はプロジェクトから切り離されているので，pandas も Jupyter も見えません．
+
+| 観点 | `uvx` | `uv tool install` | `uv add --dev` ＋ `uv run` |
+|---|---|---|---|
+| 変換・同期 | できる | できる | できる |
+| `--execute` | そのままでは失敗 | そのままでは不可 | できる |
+| JupyterLab の保存時同期 | 効かない | 効かない | 効く |
+| 版の決まり方 | 初回の最新版をキャッシュ．`@1.19.8` で固定 | 各自が入れた版 | `uv.lock` で全員同じ |
+| 向く場面 | もらった `.ipynb` を一度だけ変換する | 複数リポジトリで手元の変換に毎日使う | チーム開発，agent，CI |
+
+```bash
+# uvx: 単発で使う
+uvx jupytext@1.19.8 --to py:percent received.ipynb
+
+# uv tool: 個人の常用コマンドにする
+uv tool install jupytext --with ruff
+```
+
+## Appendix: トークンコスト減少メモ {#appendix-cost}
+
+- 20セル・図6枚・表7つの notebook を作り，Claude Code のツール仕様に沿って操作ごとにトークンを数えた
+- 差が出るのは「コードを読む」と「コードを直す」の2か所で，実行と結果の確認はどちらの形式でもほぼ同じ
+
+| 操作 | `.py` で作業 | `.ipynb` で作業 | 有利な方 |
+|---|---|---|---|
+| コードを読む | コードと文章だけが入る | Read が全セルを出力・図ごと返す | `.py` |
+| コードを直す | Edit で変える行だけを書く | NotebookEdit でセル全体を書き直す | `.py` |
+| 検索・複数ファイルの調査 | grep の結果がそのまま読める | grep に JSON や画像の文字列が混ざる | `.py` |
+| 全セルを実行する | 1コマンド | 1コマンド | 同じ |
+| 結果を確認する | 書き出した Markdown の該当部分と図 | 該当セルの範囲だけを Read | ほぼ同じ |
+| 古い出力の取り違え | `--sync` だけだと残る | 直したセルの出力は消える（後続セルは残る） | `.ipynb` |
+
+Claude Opus 5.6 で，読む・直す部分だけを金額に直すと次のとおりです（会話の土台や結果の確認など両方に共通する費用は含まない）．
+
+| 作業 | `.py` | `.ipynb` |
+|---|---|---|
+| 1つの notebook を読み，10回修正する | 約 \$0.04 | 約 \$0.09〜0.12 |
+| 同規模の notebook 10個を横断的に調べる | 約 \$0.15（1.3万トークン） | 約 \$0.50〜0.78（4.5万〜7.1万トークン） |
+
+[どちらの形式でも効く工夫]{.mini-section}
+
+| やること | 効果 |
+|---|---|
+| 実行エラーを要約して返す | 2,486 → 77 トークン（下の `nbrun.sh`） |
+| 大きな表をそのまま出さない | 50行×6列の HTML 表 3,894 → `describe()` の文字 271 トークン |
+| 分析の問いが変わったら `/clear` | 会話が10万トークンあると，履歴の読み直しだけで往復50回に約 \$1.00．形式の差より大きい |
+| 作業でモデルを分ける | Sonnet 5.6 の単価は Opus 5.6 の半分．形式変換や lint 修正に向く |
+
+```bash
+#!/usr/bin/env bash
+# tools/nbrun.sh（chmod +x）
+# 使い方: tools/nbrun.sh analysis/01_eda.py
+# 全セルを実行し，読む用の Markdown を reports/ に書き出す．端末への出力は最小にする
+set -uo pipefail
+f=$1; name=$(basename "$f" .py); log=$(mktemp)
+if ! uv run --quiet jupytext --sync --execute --quiet "$f" >"$log" 2>&1; then
+  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^Cell In|^-{2,}> |^[A-Za-z.]+(Error|Exception):' | tail -6
+  echo "全文: $log"; exit 1
+fi
+uv run --quiet jupyter nbconvert --log-level ERROR --to markdown \
+  --output-dir "reports/$name" "notebooks/$name.ipynb" >"$log" 2>&1 || { tail -5 "$log"; exit 1; }
+wc -c "reports/$name/$name.md"
+ls "reports/$name/${name}_files" 2>/dev/null || true
+```
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: ペアリング (paired notebook)
+    description: |
+      1つの notebook を `.ipynb` とテキスト形式（`.py` など）の2ファイルで持つ Jupytext の機能．入力は更新時刻が新しい方から読み，出力は常に `.ipynb` 側に保存する．設定は `pyproject.toml` の `[tool.jupytext]` の `formats` に書く．
+
+  - def: percent 形式 (py:percent)
+    description: |
+      `# %%` をセル区切りとする Jupytext の script 形式．Markdown セルは `# %% [markdown]` の下に行コメントとして書く．VS Code や PyCharm もこの記号をセルとして扱うため，エディタ上でもセル単位で実行できる．
+
+  - def: uvx (uv tool run)
+    description: |
+      プロジェクトから切り離された使い捨て環境でツールを実行する uv のコマンド．`uvx jupytext@1.19.8` のように版を固定できる．プロジェクトの pandas や Jupyter は見えないので `--execute` には向かない．
+
+  - def: uv tool install
+    description: |
+      ツールを自分のマシン専用の永続環境に入れる uv のコマンド．どのディレクトリからでも同じコマンドで使えるが，版は各自が入れたものになる．`uvx` と同じくプロジェクトの環境とは別になる．
+```
+
+:::
+
+
+References
+----------
+
+- [Jupytext](https://jupytext.org/)
+  - [Paired notebooks](https://jupytext.org/using/paired-notebooks/)
+  - [Configuration](https://jupytext.org/using/config/)
+  - [Notebooks as scripts](https://jupytext.org/formats/analysis/)
+  - [pre-commit](https://jupytext.org/using/pre-commit/)
+  - [FAQ](https://jupytext.org/reference/faq/)
+- [uv > Tools](https://docs.astral.sh/uv/concepts/tools/)
+- Claude Code: [Hooks](https://code.claude.com/docs/en/hooks) / [Permissions](https://code.claude.com/docs/en/permissions) / [コスト管理](https://code.claude.com/docs/en/costs) / [Tools](https://code.claude.com/docs/en/tools-reference)
+- Claude API: [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) / [Vision](https://platform.claude.com/docs/en/build-with-claude/vision)
