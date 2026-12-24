@@ -1,0 +1,688 @@
+---
+title: "シンボリックリンクの仕組みと開発・分析での使いどころ"
+author: "Ryo Nakagami"
+date: "2026-09-05"
+date-modified: "2026-12-24"
+categories: [Linux, coding]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- シンボリックリンクはリンク先の**パス文字列**を持つだけのファイルなので，ハードリンクより扱いやすい
+  - ディレクトリにも，別のファイルシステム上のファイルにも張れる
+  - `ls -l` で `リンク名 -> リンク先` と向き先が見える
+  - リンクを消しても張り替えても，リンク先の実体には影響しない
+- 作成は `ln -s <リンク先> <リンク名>`．相対パスのリンク先は**リンクを置いたディレクトリ**から解決される
+- 開発・分析では「実体は管理しやすい場所に1つ置き，使う場所にはリンクだけ置く」ために使う
+  - リポジトリで管理する Git hook を `.git/hooks/` にリンクする
+  - `~/.config/` に置いた `secret.json` を分析リポジトリにリンクする（リンクも `.gitignore` する）
+  - 外付けディスクのデータや最新モデルを，リポジトリ内の固定パスで参照する
+
+:::
+
+
+## symbolic linkという仕組み
+
+::: {#def- .custom_problem .blog-custom-border}
+[リンク]{.def-title}
+
+- ファイル名とファイルの実体との対応付けをリンクという
+- 1つの実体に複数の名前を付けると，異なる名前で同じデータにアクセスできる
+- Linux のリンクには，**シンボリックリンク**（symbolic link，symlink）と**ハードリンク**（hard link）の2種類がある
+
+:::
+
+違いを理解するには，Linux のファイルが「ファイル名」「iノード」「データブロック」の3層でできていることを押さえておく必要があります．
+
+:::: {.no-border-top-table}
+
+| 構成要素 | 説明 |
+| ---- | ------------------------------------- |
+| ファイル名（ディレクトリエントリ） | ディレクトリが保持する `(ファイル名, iノード番号)` の組 |
+| iノード | ファイル種別・パーミッション・サイズ・タイムスタンプ・データの位置などのメタデータ |
+| データブロック | 実データが格納されている領域 |
+
+: {tbl-colwidths="[25,75]"}
+
+::::
+
+- **ファイル名自体はiノードには含まれいない**
+- ファイル名とiノード番号の対応付けはディレクトリが行っている．
+
+![ディレクトリは (ファイル名, iノード番号) の組を持ち，ハードリンクは同じ番号を，シンボリックリンクは別のiノードを指す](figures/link-mechanism.svg){width="100%" fig-align="center"}
+
+::: {#exm- .custom_problem }
+### `/etc/localtime` はタイムゾーンファイルへのシンボリックリンク
+
+システムのタイムゾーン設定 `/etc/localtime` も，Ubuntuではシンボリックリンクの仕組みを利用しています．
+
+```bash
+$ ls -il /etc/localtime /usr/share/zoneinfo/Asia/Tokyo
+ 2178107 lrwxrwxrwx 1 root root  30 May 29  2025 /etc/localtime -> /usr/share/zoneinfo/Asia/Tokyo
+33330142 -rw-r--r-- 1 root root 309 Nov  4 00:32 /usr/share/zoneinfo/Asia/Tokyo
+```
+
+- `/etc/localtime` とリンク先はiノード番号が異なる（`2178107` と `33330142`）．リンクは独立したファイル
+- `/etc/localtime` のファイル種別は `l`，サイズ `30` はパス文字列 `/usr/share/zoneinfo/Asia/Tokyo` の長さ
+- タイムゾーンの実データ（309 バイト）を持っているのは `/usr/share/zoneinfo/Asia/Tokyo` の方
+
+プログラムが `/etc/localtime` を開くと，カーネルがパス文字列を辿ってリンク先を開くため，読めるのは実データ（TZif 形式のバイナリ）です．
+
+```bash
+$ head -c 4 /etc/localtime    # リンク先の先頭4バイトが読める
+TZif
+
+$ file /usr/share/zoneinfo/Asia/Tokyo
+/usr/share/zoneinfo/Asia/Tokyo: timezone data (fat), version 2, ...
+```
+
+「どのタイムゾーンを使うか」という設定値を，ファイルの中身ではなく**リンクの向き先**で表しているのがポイントです．
+`timedatectl set-timezone America/New_York` でタイムゾーンを変えると，`/usr/share/zoneinfo/` 以下の実データは一切変更されず，`/etc/localtime` の向き先だけが張り替わります．
+
+:::
+***
+
+[シンボリックファイルは `@` で表される]{.mini-section}
+
+`ls -F`（`--classify`）は，ファイル名の末尾にファイル種別を表す記号を付けて表示するオプションです．
+シンボリックリンクには `@` が付きます．
+
+```bash
+$ ls -F /etc/localtime
+/etc/localtime@
+```
+
+:::: {.no-border-top-table}
+
+| 記号 | ファイル種別 |
+| :---: | --- |
+| `@` | シンボリックリンク |
+| `/` | ディレクトリ |
+| `*` | 実行可能ファイル |
+| \| | 名前付きパイプ（FIFO） |
+| `=` | ソケット |
+| なし | 通常ファイル |
+
+: {tbl-colwidths="[15,85]"}
+
+::::
+
+- `@` は表示上の印で，ファイル名の一部ではない．ファイル名はあくまで `/etc/localtime`
+- `-l` と組み合わせた `ls -lF` では `-> リンク先` が表示されるため，`@` は付かない
+- ディレクトリへのシンボリックリンクも `@` になる．たとえば Ubuntu の `/bin` は `/usr/bin` へのリンクなので，`ls -Fd /bin` は `/bin@` と表示される
+
+```bash
+$ ls -Fd /bin /usr/share/zoneinfo
+/bin@
+/usr/share/zoneinfo/
+```
+
+`-l` の長い出力が不要で，「どれがリンクか」だけを一覧したいときに便利です．
+
+
+### iノード番号で違いを確かめる
+
+::: {#cmd- .custom_command .blog-custom-border}
+### `ls -il`
+
+- `-i`（`--inode`）：各ファイルのiノード番号を行の先頭に表示する
+- `-l`：ロングフォーマット（1行に1ファイル，属性情報付き）で表示する
+- 2つを組み合わせると「iノード番号＋属性情報」を一覧でき，ハードリンクかどうか（同じ番号か）とリンク数を同時に確認できる
+
+```bash
+ls -i    # ファイル名とiノード番号だけを表示
+ls -l    # 属性情報付きで表示（シンボリックリンクは「-> リンク先」も表示）
+ls -il   # 両方
+```
+
+`ls -il` の1行 `2753169 lrwxrwxrwx 1 kirby kirby 10 Jan 19 17:41 symlink.txt -> source.txt` は，左から次の項目で構成される．
+
+:::: {.no-border-top-table}
+
+| 項目 | 例 | 意味 |
+| --- | --- | --- |
+| iノード番号 | `2753169` | `-i` で追加される列 |
+| ファイル種別 | `l` | `-` 通常ファイル，`d` ディレクトリ，`l` シンボリックリンク |
+| パーミッション | `rwxrwxrwx` | 所有者・グループ・その他の読み書き実行権限 |
+| リンク数 | `1` | このiノードを指す名前の数 |
+| 所有者・グループ | `kirby kirby` | ファイルの所有ユーザーと所有グループ |
+| サイズ | `10` | バイト数．シンボリックリンクはパス文字列の長さ |
+| 最終更新日時 | `Jan 19 17:41` | `mtime` |
+| ファイル名 | `symlink.txt -> source.txt` | シンボリックリンクは `->` の右にリンク先を表示 |
+
+::::
+
+:::
+
+`source.txt` に対してハードリンクとシンボリックリンクをそれぞれ作成し，`ls -il` でiノード番号を確かめてみます．
+
+```bash
+# ソースファイルの作成
+$ touch source.txt
+
+# ハードリンクとシンボリックリンクの作成
+$ ln source.txt hardlink.txt
+$ ln -s source.txt symlink.txt
+
+# iノード番号とリンク数の確認
+$ ls -il
+total 0
+2752718 -rw-rw-r-- 2 kirby kirby  0 Jan 19 17:40 hardlink.txt
+2752718 -rw-rw-r-- 2 kirby kirby  0 Jan 19 17:40 source.txt
+2753169 lrwxrwxrwx 1 kirby kirby 10 Jan 19 17:41 symlink.txt -> source.txt
+```
+
+実行例から次のことが読み取れます．
+
+- ハードリンクは `source.txt` と同じiノード番号（`2752718`）
+- シンボリックリンクは異なるiノード番号（`2753169`）を持ち，ファイルタイプは `l`
+- シンボリックリンクのサイズ `10` は，中身であるパス文字列 `source.txt` の長さ
+- パーミッションの次の数字はリンク数．`2752718` を指す名前は `source.txt` と `hardlink.txt` の2つなので `2`
+
+::: {#def- .custom_problem .blog-custom-border}
+[リンク数]{.def-title}
+
+- あるiノードを参照しているディレクトリエントリの数をリンク数という
+- ファイルの実体を指している名前の数と言い換えられる
+
+:::
+
+`rm` コマンドはファイルの実体を即座に削除するのではなく，
+
+- ディレクトリエントリを削除し，リンク数を `1` 減らす
+- リンク数が `0` になった時点で，はじめてiノードとデータブロックを解放する
+
+という挙動をします．そのため，ハードリンクは元の名前を消しても実体が残ります．
+一方，シンボリックリンクはリンク先の**名前**を辿るだけなので，リンク先を消すとリンクだけが残ってアクセスできなくなります．
+
+::: {#exm- .custom_problem }
+### ソースファイルを削除した場合
+
+`rm source.txt` 実行後に確認すると，
+
+```bash
+$ ls -il
+total 0
+2752718 -rw-rw-r-- 1 kirby kirby  0 Jan 19 17:40 hardlink.txt
+2753169 lrwxrwxrwx 1 kirby kirby 10 Jan 19 17:42 symlink.txt -> source.txt
+
+$ cat symlink.txt
+cat: symlink.txt: No such file or directory
+
+$ file symlink.txt
+symlink.txt: broken symbolic link to source.txt
+```
+
+- `hardlink.txt` のリンク数は `1` に減ったが，中身は読める
+- `symlink.txt` はリンクとしては残っているが，リンク先が無い（dangling link）
+
+:::
+
+## `ln` コマンド
+
+::: {#cmd- .custom_command .blog-custom-border}
+### `ln` コマンド
+
+- ファイルやディレクトリへのリンクを作成するコマンド（GNU coreutils に含まれる）
+- オプションなしではハードリンク，`-s` を付けるとシンボリックリンクを作る
+- 引数の順番は `cp` と同じく「既にあるもの → 新しく作るもの」
+- リンク名と同名のファイルが既にあると `File exists` で失敗する．置き換えるには `-f` を付ける
+
+[syntax]{.mini-section}
+
+```bash
+# ハードリンク作成
+ln <リンク先> <リンク名>
+
+# シンボリックリンク作成
+ln -s <リンク先> <リンク名>
+
+# リンク名を省略：カレントディレクトリに，リンク先と同じ名前で作る
+ln -s <リンク先>
+
+# 最後の引数がディレクトリ：その中に，それぞれと同じ名前で作る
+ln -s <リンク先1> <リンク先2> ... <ディレクトリ>
+```
+
+:::
+
+[options]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| オプション | 意味 | 使う場面 |
+| --- | --- | --- |
+| `-s` | シンボリックリンクを作る | ほぼ常に付ける |
+| `-f` | 同名のファイルがあれば置き換える | リンクの張り替え |
+| `-n` | リンク名がディレクトリへの symlink でも，その中に潜らずリンク自体を置き換える | `latest` などディレクトリを指すリンクの張り替え（`-sfn`） |
+| `-r` | リンク先をリンクの場所からの相対パスに変換して書き込む | リポジトリ内のリンク |
+| `-v` | 作成したリンクを表示する | 確認用 |
+: {tbl-colwidths="[25,35,40]"}
+
+::::
+
+### ディレクトリのハードリンクは張れない
+
+- **ディレクトリにハードリンクは張れない**（カーネルの `link(2)` が `EPERM` で拒否する）
+- シンボリックリンクならディレクトリにも張れる
+
+```bash
+$ mkdir -p repo/src repo/docs
+$ ln repo repo2
+ln: repo: hard link not allowed for directory
+
+$ ln -s repo repo-link    # シンボリックリンクなら張れる
+$ ls -l
+drwxrwxr-x 4 kirby kirby 4096 Jan 19 17:50 repo
+lrwxrwxrwx 1 kirby kirby    4 Jan 19 17:50 repo-link -> repo
+```
+
+ディレクトリ階層を必ず**木構造**に保つため，`.` と `..` 以外のディレクトリへのハードリンクはユーザーに作らせません．
+
+[仮にディレクトリへのハードリンクを張れたら]{.mini-section}
+
+`repo/src/back` を `repo` へのハードリンクにできたとすると，次の問題が起きます．
+
+![ディレクトリへのハードリンクは循環を作り，シンボリックリンクは別のiノードなので見分けられる](figures/dir-hardlink-vs-symlink.svg){width="100%" fig-align="center"}
+
+- **見分けがつかない**：ハードリンクには元の名前と区別がないので，`back/` は本物のサブディレクトリと同じに見える
+- **無限ループになる**：`find`・`du`・`rm -r` は `repo/src/back/src/back/…` と終わりなく辿る
+- **`..` が決まらない**：`..` は1つしか持てないので，`back/..` は `src/` ではなく `repo` 本来の親を指す
+- **削除しても解放されない**：`rm` は外側から名前を消すだけなので，循環の部分は互いを参照し合ってリンク数が `0` にならず，どこからも辿れない領域として残る
+
+[シンボリックリンクなら問題にならない]{.mini-section}
+
+シンボリックリンクは**種別 `l` の別のiノード**で，中身はパス文字列にすぎません．そのため，
+
+- ツールは種別 `l` を見てリンクだと判別できる．`find`・`du`・`rm -r` は既定ではリンクを辿らない
+- `rm` で消えるのはリンクだけで，向き先のディレクトリには影響しない
+- 辿る指定をしても，`find -L` はループを検出して止まる．カーネルもパス解決で辿るリンクの段数に上限を設けており，超えると `Too many levels of symbolic links`（`ELOOP`）になる
+
+```bash
+$ ln -s .. repo/src/loop    # src/ の親，つまり repo/ を指す
+
+$ find repo                 # 既定では辿らない
+repo
+repo/src
+repo/src/loop
+repo/docs
+
+$ find -L repo              # 辿らせてもループを検出して止まる
+repo
+repo/src
+find: File system loop detected; 'repo/src/loop' is part of the same file system loop as 'repo'.
+repo/docs
+
+$ rm -r repo/src            # リンクだけが消え，repo/docs は残る
+$ ls repo
+docs
+```
+
+### リンク先の確認
+
+リンクの向き先は，`/etc/localtime` の例のように `ls -l` の `->` の右側に表示されます．
+向き先のパスだけが欲しいときは `readlink` か `realpath` を使います．
+
+- `readlink`: リンクに書かれているパス文字列をそのまま表示する
+- `readlink -f` / `realpath`: 多段リンクを最後まで辿り，正規化した絶対パスを表示する
+
+![`readlink` は1段だけ，`readlink -f` / `realpath` は実体まで辿る](figures/readlink-vs-realpath.svg){width="100%" fig-align="center"}
+
+```bash
+$ readlink symlink.txt
+source.txt
+
+$ realpath symlink.txt
+/home/kirby/source.txt
+
+# 多段リンクの場合
+$ readlink /usr/bin/vi
+/etc/alternatives/vi
+
+$ readlink -f /usr/bin/vi
+/usr/bin/nvim
+```
+
+### 相対パスはリンクの置き場所から解決される
+
+`ln -s` はリンク先を**書かれた文字列のまま**保存します．
+相対パスで書いた場合，その文字列は `ln` を実行したディレクトリではなく，**リンクを置いたディレクトリ**を起点に解決されます．
+
+```bash
+# リポジトリのルートで実行
+$ ln -s scripts/hooks/pre-commit .git/hooks/pre-commit
+$ ls -l .git/hooks/pre-commit
+lrwxrwxrwx 1 kirby kirby 24 Dec 24 10:00 .git/hooks/pre-commit -> scripts/hooks/pre-commit
+# → .git/hooks/scripts/hooks/pre-commit を探しに行くので壊れている
+
+# -r を付けると，リンクの場所から見た相対パスに直して保存してくれる
+$ ln -sfr scripts/hooks/pre-commit .git/hooks/pre-commit
+$ ls -l .git/hooks/pre-commit
+lrwxrwxrwx 1 kirby kirby 30 Dec 24 10:00 .git/hooks/pre-commit -> ../../scripts/hooks/pre-commit
+```
+
+![相対パスはリンクを置いた `.git/hooks/` から解決されるため，`-r` なしでは存在しない場所を指す](figures/relative-link-resolution.svg){width="100%" fig-align="center"}
+
+[パス解決の整理]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| | 相対パス | 絶対パス |
+| --- | --- | --- |
+| 起点 | リンクを置いたディレクトリ | `/`（どこに置いても同じ） |
+| リポジトリを別の場所に clone・移動 | 壊れない（リンクとリンク先の位置関係が変わらない） | 壊れる（古い場所を指したまま） |
+| Docker にリポジトリをマウント | 壊れない | 壊れる（コンテナ内に `/home/kirby/...` が無い） |
+| リンクだけを別のディレクトリに移動 | 壊れる（起点が変わる） | 壊れない |
+
+::::
+
+
+::: {.callout-note}
+### Tips：リンク先は相対パスと絶対パスのどちらで書くか
+
+- **リンク先がリポジトリの中なら相対パス（`ln -sr`），リポジトリの外なら絶対パス（`ln -s /abs/path`）** で書く
+- リポジトリ内のファイル同士（例：`.git/hooks/pre-commit` → `scripts/hooks/pre-commit`）は，2つが一緒に動くので相対パスにする
+- リポジトリの外のファイル（例：`config/secret.json` → `~/.config/myproj/secret.json`）は，リポジトリを移動しても実体は動かないので絶対パスにする
+
+:::
+
+### `-n` が必要な場面
+
+ディレクトリを指すリンクを `-sf` だけで張り替えようとすると，既存リンクの**向き先のディレクトリの中**に新しいリンクが作られてしまいます．
+
+```bash
+$ ls -l models/latest
+lrwxrwxrwx 1 kirby kirby 15 Dec 20 09:00 models/latest -> 2026-12-20_lgbm
+
+# NG: models/2026-12-20_lgbm/2026-12-24_lgbm というリンクができる
+$ ln -sf 2026-12-24_lgbm models/latest
+
+# OK: models/latest 自体を張り替える
+$ ln -sfn 2026-12-24_lgbm models/latest
+```
+
+![`-n` なしでは向き先のディレクトリの中に壊れたリンクができ，`-n` ありでは `latest` 自体が張り替わる](figures/ln-sfn.svg){width="100%" fig-align="center"}
+
+### 既存のリンクを張り替える
+
+リンク名と同じ名前のファイルが既にあると，`ln -s` は失敗します．置き換えるには `-f` を付けます．
+
+```bash
+$ ln -s a.txt l.txt
+$ ln -s a.txt l.txt          # 2回目は失敗する
+ln: failed to create symbolic link 'l.txt': File exists
+
+$ ln -sf a.txt l.txt         # -f で置き換える
+```
+
+`rm l.txt` で消してから `ln -s` し直しても結果は同じですが，基本は **`ln -sf`（ディレクトリを指すリンクなら `ln -sfn`）を使う**のがおすすめです．
+
+## `find` コマンドを用いたリンクファイルの確認
+
+::: {#cmd- .custom_command .blog-custom-border}
+### find コマンドでリンクファイルを確認する
+
+```bash
+find <path> -type l
+```
+
+- `-type <文字>` は，ファイル種別で検索結果を絞り込む条件
+- `-type l` はシンボリックリンクだけを表示する．リンク先が存在するかどうかは問わない
+
+:::: {.no-border-top-table}
+
+| 指定 | ファイル種別 | `ls -l` の先頭文字 |
+| :---: | --- | :---: |
+| `-type f` | 通常ファイル | `-` |
+| `-type d` | ディレクトリ | `d` |
+| `-type l` | シンボリックリンク | `l` |
+| `-type p` | 名前付きパイプ（FIFO） | `p` |
+| `-type s` | ソケット | `s` |
+| `-type b` / `-type c` | ブロック / キャラクタデバイス | `b` / `c` |
+
+: {tbl-colwidths="[25,50,25]"}
+
+::::
+
+:::
+
+::: {#exm- .custom_problem }
+### symlink の一覧とリンク先を確認する
+
+GNU `find` の `-type l` に `ls -l` や `realpath` を組み合わせると，リンク先もまとめて確認できます．
+
+```bash
+# カレントディレクトリ以下の symlink を表示
+$ find . -type l
+
+# リンクに書かれているパスをそのまま表示
+$ find . -type l -exec ls -l {} +
+
+# リンクを最後まで辿った絶対パスを表示
+$ find . -type l -exec realpath {} +
+```
+
+`ls -l` は `link -> ../data/file.csv` のように，リンクに保存されているパスを1段分だけ表示します．`realpath` は多段のリンクもすべて辿り，最終的な絶対パスを返します．
+
+`realpath` の出力にはリンク自身の名前が含まれません．対応関係も見たい場合は，次のように並べて表示します．
+
+```bash
+# 「リンク -> 最終的な絶対パス」の形式で表示
+$ find . -type l -exec sh -c '
+    for f; do
+      printf "%s -> %s\n" "$f" "$(realpath "$f")"
+    done' sh {} +
+```
+
+:::
+
+
+::: {#exm- .custom_problem }
+### 壊れたリンクを探す
+
+リンク先を移動・削除すると，リンクだけが残ります．GNU `find` の `-xtype l` で壊れたリンクを一覧できます．
+
+```bash
+# カレントディレクトリ以下の壊れた symlink を表示
+$ find . -xtype l
+
+# 表示されたものを削除する
+$ find . -xtype l -delete
+```
+
+Python からは `pathlib` で同じことを確認できます．`Path.exists()` はリンクを辿った先を見るので，壊れたリンクでは `False` になります．
+
+:::
+***
+
+## Use Cases
+
+::: {.callout-note}
+### 実体は管理しやすい場所に1つだけ置き，使う場所にはリンクだけを置く
+
+- シンボリックリンクの使いどころは，**実体は管理しやすい場所に1つだけ置き，使う場所にはリンクだけを置く**という1つの考え方が基本
+
+
+
+:::
+
+
+![分析リポジトリでよく使う4つのリンク．実体を管理したい場所に置き，使う場所にはリンクだけを置く](figures/symlink-use-cases.svg){width="90%" fig-align="center"}
+
+
+### ① リポジトリで管理している Git hook をリンクする
+
+::: {.callout-note}
+### `.git/hooks/` は Git の管理対象外
+
+- `.git/hooks/` の中身はコミットされないので，そのままではチームで共有できない
+- hook の実体をリポジトリ内（例：`scripts/hooks/`）に置いてコミットし，`.git/hooks/` にはリンクだけを置く
+
+:::
+
+```bash
+# 実体はリポジトリで管理する
+$ ls scripts/hooks/
+pre-commit  commit-msg
+
+# 実行権限は実体に付ける（symlink 自身のパーミッションは使われない）
+$ chmod +x scripts/hooks/*
+
+# .git/hooks/ に相対パスでリンクする
+$ ln -sfr scripts/hooks/pre-commit  .git/hooks/pre-commit
+$ ln -sfr scripts/hooks/commit-msg  .git/hooks/commit-msg
+```
+
+hook を修正したら `scripts/hooks/pre-commit` を編集してコミットするだけで，リンクを張った全員の環境に反映されます．
+
+::: {.callout-tip}
+### `core.hooksPath` という選択肢
+
+Git 2.9 以降では，`git config core.hooksPath scripts/hooks` で hook の置き場所そのものを変えられます．
+hook がすべてリポジトリ管理なら `core.hooksPath` の方が簡単です．
+リンク方式は「一部の hook だけ共有し，残りは各自の `.git/hooks/` に置きたい」ときに向いています．
+
+:::
+
+### ② `~/.config` で管理している `secret.json` を分析リポジトリにリンクする
+
+API キーや DB の接続情報を書いた `secret.json` は，リポジトリに入れてはいけません．
+一方で，分析コードからは `config/secret.json` のような**リポジトリ内の固定パス**で読みたい，という要求があります．
+
+そこで，実体は `~/.config/<プロジェクト名>/` に置き，分析リポジトリにはリンクだけを置きます．
+
+```bash
+# 実体：自分だけが読めるようにする
+$ mkdir -p ~/.config/myproj
+$ chmod 700 ~/.config/myproj
+$ chmod 600 ~/.config/myproj/secret.json
+
+# 分析リポジトリからリンクする（リポジトリの外を指すので絶対パス）
+$ cd ~/work/analysis-repo
+$ ln -s ~/.config/myproj/secret.json config/secret.json
+
+# リンク自体も Git から除外する
+$ echo 'config/secret.json' >> .gitignore
+```
+
+```python
+import json
+from pathlib import Path
+
+secret = json.loads(Path("config/secret.json").read_text())
+```
+
+この構成にすると，
+
+- 同じ認証情報を使う分析リポジトリが複数あっても，キーをローテーションしたときに書き換えるのは `~/.config/myproj/secret.json` の1か所だけ
+- リポジトリを消しても clone し直しても，秘密情報はリポジトリの外に残る
+
+というメリットがあります．
+
+::: {.callout-warning}
+### リンクをコミットしても安全，ではない
+
+Git はシンボリックリンクを「リンク先のパス文字列」として記録します（ファイルモード `120000`）．
+そのため，誤ってコミットしても `secret.json` の**中身**は漏れませんが，`/home/kirby/.config/myproj/secret.json` という**ユーザー名を含むパス**がリポジトリに残ります．
+リンクも必ず `.gitignore` に入れてください．
+
+また，アクセス権を決めるのはリンク先のパーミッションです．symlink の `lrwxrwxrwx` は意味を持たないので，`chmod 600` は実体に対して行います．
+
+:::
+
+### ③ 外付けディスクのデータをリポジトリ内のパスで参照する
+
+数十 GB の生データはリポジトリと同じディスクに置けないことがあります．
+データは外付けディスクや大容量のデータ用パーティションに置き，リポジトリの `data/raw` からリンクします．
+
+```bash
+$ ln -s /mnt/hdd/myproj/raw data/raw
+$ echo 'data/raw' >> .gitignore
+```
+
+分析コードは常に `data/raw/...` を読めばよく，データの置き場所が変わってもリンクを張り替えるだけで済みます．
+別のファイルシステムをまたぐため，ハードリンクでは実現できません（`Invalid cross-device link` で失敗します）．
+
+::: {.callout-note}
+### FAT32 / exFAT の上にはリンクを作れない
+
+USB メモリや SD カードでよく使われる FAT32 / exFAT はiノードを持たず，ハードリンクもシンボリックリンクも作れません．
+ext4 側にリンクを置いて FAT 側の**ディレクトリを指す**ことはできますが，FAT 側の中でリンクを作ろうとすると `Operation not permitted` で失敗します．
+
+:::
+
+### ④ 最新版を固定名で指す
+
+学習済みモデルや日次で更新するデータマートなど，バージョンごとにディレクトリを分けて保存する成果物は，`latest` というリンクで最新版を指しておくと便利です．
+
+```text
+models/
+├── 2026-12-20_lgbm/
+├── 2026-12-24_lgbm/
+└── latest -> 2026-12-24_lgbm     # 推論コードは常に models/latest を読む
+```
+
+```bash
+# 新しいモデルを latest にする（ディレクトリを指すリンクなので -n が必要）
+$ ln -sfn 2026-12-24_lgbm models/latest
+
+# 問題があれば1つ前に戻す
+$ ln -sfn 2026-12-20_lgbm models/latest
+```
+
+推論コードやレポートのパスを書き換えずに最新版へ切り替えられ，古いバージョンもそのまま残るので，比較やロールバックが簡単です．
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: リンク数 (link count)
+    description: |
+      あるiノードを参照しているディレクトリエントリの数．`ls -l` のパーミッションの次の数字．`rm` はこの数を1減らし，0 になった時点で実体を解放する．
+
+  - def: dangling link (壊れたリンク)
+    description: |
+      リンク先が存在しないシンボリックリンク．リンク自体は残るが，開こうとすると `No such file or directory` になる．`file` では `broken symbolic link` と表示され，`find . -xtype l` で一覧できる．
+
+  - def: FAT32 (File Allocation Table 32)
+    description: |
+      Microsoft が1996年に導入した FAT 系のファイルシステム．ほぼすべての OS・機器で読み書きできる互換性の高さから，小容量の USB メモリや SDHC カード，UEFI のブートパーティションで使われる．1ファイルの上限は 4GiB − 1 バイトで，Windows の標準フォーマッタは 32GB を超えるボリュームを FAT32 で作れない．iノードや Unix の所有者・パーミッションを持たないため，ハードリンクもシンボリックリンクも作れない．Linux では所有者・パーミッションがマウント時のオプション（`uid` `gid` `umask` など）で一律に決まる．
+
+  - def: exFAT (Extended File Allocation Table)
+    description: |
+      Microsoft が2006年にフラッシュメモリ向けに設計したファイルシステム．FAT32 のファイルサイズ・ボリュームサイズの制限をなくすための別のファイルシステムで，ディスク上の形式に互換性はなく，FAT32 しか読めない機器では使えない．空き領域をビットマップで管理するので大容量でも高速に動き，64GB 以上の SDXC カードの標準形式になっている．Linux はカーネル 5.4 から標準で対応している．FAT32 と同様にiノードや所有者・パーミッションを持たないため，リンクは作れない．
+```
+
+:::
+
+
+References
+----------
+
+- [GNU Coreutils: ln invocation](https://www.gnu.org/software/coreutils/manual/html_node/ln-invocation.html)
+  - `ln` の各オプション（`-s` `-f` `-n` `-r`）の公式説明
+- [GNU Coreutils: readlink invocation](https://www.gnu.org/software/coreutils/manual/html_node/readlink-invocation.html) / [realpath invocation](https://www.gnu.org/software/coreutils/manual/html_node/realpath-invocation.html)
+  - リンク先の表示と正規化
+- [symlink(7) - Linux manual page](https://man7.org/linux/man-pages/man7/symlink.7.html)
+  - シンボリックリンクの解決規則とパーミッションの扱い
+- [inode(7) - Linux manual page](https://man7.org/linux/man-pages/man7/inode.7.html)
+  - iノードが保持する情報
+- [Git - githooks Documentation](https://git-scm.com/docs/githooks)
+  - hook の種類と `core.hooksPath`
+- [uv: Settings - link-mode](https://docs.astral.sh/uv/reference/settings/#link-mode)
+  - パッケージ配置方法の選択肢と既定値
+- [x-terminal-emulator とは？](../2026-12-03-x-terminal-emulator/index.qmd)
+  - OS 側での symlink の使われ方（alternatives，互換パスなど）
+- [shell scriptをsystemdサービスとして登録・管理する方法](../2026-05-18-systemctl-with-shellscript/index.qmd)
+  - ユニットファイルを `/etc/systemd/system/` にリンクする例
