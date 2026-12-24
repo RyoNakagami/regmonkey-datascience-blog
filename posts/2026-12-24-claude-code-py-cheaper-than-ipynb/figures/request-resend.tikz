@@ -1,0 +1,91 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+% 1回の API 呼び出しで送るもの（上から prefix の順）と，その課金の種類
+\newcommand{\seg}[5]{% #1 x, #2 y上端, #3 高さ, #4 スタイル, #5 ラベル
+  \draw[#4] (#1,#2) rectangle ++(3.4,-#3);
+  \node[font=\footnotesize, align=center] at (#1+1.7,#2-#3/2) {#5};
+}
+\begin{tikzpicture}[
+    >={Latex[length=2.2mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    rd/.style={draw=navy, fill=aliceblue},
+    wr/.style={draw=navy, fill=paleskyblue},
+    un/.style={draw=navy, fill=lightgray},
+    out/.style={draw=navy, fill=white, rounded corners=3pt, align=center,
+                font=\footnotesize, minimum width=1.9cm, minimum height=0.75cm},
+    chip/.style={minimum width=0.55cm, minimum height=0.38cm, inner sep=0pt},
+    lg/.style={anchor=west, font=\footnotesize},
+    title/.style={font=\small\bfseries, text=navy},
+    sub/.style={font=\footnotesize, text=darkgray},
+    note/.style={font=\footnotesize, text=darkgray, align=center},
+    carry/.style={->, draw=azureblue, dashed},
+  ]
+  % ---- 凡例
+  \foreach \y/\f/\k/\c in {
+      3.5/lightgray/通常の入力/キャッシュを読みも書きもしない入力,
+      2.9/paleskyblue/キャッシュ書き込み/今回初めて送り，次回のために保存する入力,
+      2.3/aliceblue/キャッシュ読み取り/前回までに保存済みで，再利用する入力,
+      1.7/white/出力/モデルが生成した文章・コード・ツール呼び出し・思考} {
+    \node[chip, draw=navy, fill=\f] at (0.3,\y) {};
+    \node[lg, font=\footnotesize\bfseries] at (0.65,\y) {\k};
+    \node[lg] at (4.3,\y) {\c};
+  }
+  \draw[lightgray] (0,1.3) -- (17.6,1.3);
+
+  % ---- 列見出し
+  \foreach \x/\t/\s in {0/呼び出し 1/指示を受けて Read を依頼,
+                        6.2/呼び出し 2/Read 結果を受けて修正1,
+                        12.4/呼び出し 3/修正2} {
+    \node[title, anchor=south] at (\x+1.7,0.55) {\t};
+    \node[sub, anchor=south] at (\x+1.7,0.1) {\s};
+  }
+
+  % ---- 呼び出し 1：全部が初めて
+  \seg{0}{0}{1.0}{wr}{System prompt\\ツール定義}
+  \seg{0}{-1.0}{0.6}{wr}{プロジェクトの文脈}
+  \seg{0}{-1.6}{0.6}{wr}{ユーザーの指示}
+  \seg{0}{-2.2}{0.2}{un}{}
+
+  % ---- 呼び出し 2：前回分は読み取り，増えた分を書き込み
+  \seg{6.2}{0}{1.0}{rd}{System prompt\\ツール定義}
+  \seg{6.2}{-1.0}{0.6}{rd}{プロジェクトの文脈}
+  \seg{6.2}{-1.6}{0.6}{rd}{ユーザーの指示}
+  \seg{6.2}{-2.2}{1.0}{wr}{出力1＋ツール結果1\\（notebook の中身）}
+  \seg{6.2}{-3.2}{0.2}{un}{}
+
+  % ---- 呼び出し 3
+  \seg{12.4}{0}{1.0}{rd}{System prompt\\ツール定義}
+  \seg{12.4}{-1.0}{0.6}{rd}{プロジェクトの文脈}
+  \seg{12.4}{-1.6}{0.6}{rd}{ユーザーの指示}
+  \seg{12.4}{-2.2}{1.0}{rd}{出力1＋ツール結果1\\（notebook の中身）}
+  \seg{12.4}{-3.2}{0.6}{wr}{出力2＋ツール結果2}
+  \seg{12.4}{-3.8}{0.2}{un}{}
+
+  % ---- 出力と，次の呼び出しへの持ち越し（すべて水平の直線）
+  \node[out] (o1) at (4.8,-2.3) {出力1\\Read の依頼};
+  \node[out] (o2) at (11.0,-3.3) {出力2\\Edit の差分};
+  \node[out] (o3) at (17.2,-3.9) {出力3\\…};
+  \draw[->, draw=navy] (3.4,-2.3) -- (o1.west);
+  \draw[->, draw=navy] (9.6,-3.3) -- (o2.west);
+  \draw[->, draw=navy] (15.8,-3.9) -- (o3.west);
+  \draw[carry] (o1.east) -- (6.2,-2.3);
+  \draw[carry] (o2.east) -- (12.4,-3.3);
+
+  % ---- 列の下の補足
+  \node[note, anchor=north] at (1.7,-2.65) {全部を初めて送るので\\すべて書き込み};
+  \node[note, anchor=north] at (7.9,-3.65) {前回までと同じ先頭は読み取り，\\増えた分だけ書き込み};
+  \node[note, anchor=north] at (14.1,-4.25) {先頭が1か所でも変わると，\\そこから後ろは書き込み直し};
+
+  % ---- 方向の注記
+  \draw[->, draw=darkgray] (-0.35,0) -- (-0.35,-4.0);
+  \node[sub, anchor=south, rotate=90] at (-0.45,-2.0) {送る順（先頭 → 末尾）};
+  \node[sub, anchor=north west, align=left] at (0,-5.3) {モデルは呼び出しの間で何も覚えていないため，Claude Code は毎回，先頭から全部を送り直す．\\灰色の通常の入力は末尾のわずかな部分だけ．{\color{azureblue}破線の矢印}は，出力が次の呼び出しで書き込まれることを表す．};
+\end{tikzpicture}

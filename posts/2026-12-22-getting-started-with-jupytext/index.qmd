@@ -306,54 +306,6 @@ uvx jupytext@1.19.8 --to py:percent received.ipynb
 uv tool install jupytext --with ruff
 ```
 
-## Appendix: トークンコスト減少メモ {#appendix-cost}
-
-- 20セル・図6枚・表7つの notebook を作り，Claude Code のツール仕様に沿って操作ごとにトークンを数えた
-- 差が出るのは「コードを読む」と「コードを直す」の2か所で，実行と結果の確認はどちらの形式でもほぼ同じ
-
-| 操作 | `.py` で作業 | `.ipynb` で作業 | 有利な方 |
-|---|---|---|---|
-| コードを読む | コードと文章だけが入る | Read が全セルを出力・図ごと返す | `.py` |
-| コードを直す | Edit で変える行だけを書く | NotebookEdit でセル全体を書き直す | `.py` |
-| 検索・複数ファイルの調査 | grep の結果がそのまま読める | grep に JSON や画像の文字列が混ざる | `.py` |
-| 全セルを実行する | 1コマンド | 1コマンド | 同じ |
-| 結果を確認する | 書き出した Markdown の該当部分と図 | 該当セルの範囲だけを Read | ほぼ同じ |
-| 古い出力の取り違え | `--sync` だけだと残る | 直したセルの出力は消える（後続セルは残る） | `.ipynb` |
-
-Claude Opus 5.6 で，読む・直す部分だけを金額に直すと次のとおりです（会話の土台や結果の確認など両方に共通する費用は含まない）．
-
-| 作業 | `.py` | `.ipynb` |
-|---|---|---|
-| 1つの notebook を読み，10回修正する | 約 \$0.04 | 約 \$0.09〜0.12 |
-| 同規模の notebook 10個を横断的に調べる | 約 \$0.15（1.3万トークン） | 約 \$0.50〜0.78（4.5万〜7.1万トークン） |
-
-[どちらの形式でも効く工夫]{.mini-section}
-
-| やること | 効果 |
-|---|---|
-| 実行エラーを要約して返す | 2,486 → 77 トークン（下の `nbrun.sh`） |
-| 大きな表をそのまま出さない | 50行×6列の HTML 表 3,894 → `describe()` の文字 271 トークン |
-| 分析の問いが変わったら `/clear` | 会話が10万トークンあると，履歴の読み直しだけで往復50回に約 \$1.00．形式の差より大きい |
-| 作業でモデルを分ける | Sonnet 5.6 の単価は Opus 5.6 の半分．形式変換や lint 修正に向く |
-
-```bash
-#!/usr/bin/env bash
-# tools/nbrun.sh（chmod +x）
-# 使い方: tools/nbrun.sh analysis/01_eda.py
-# 全セルを実行し，読む用の Markdown を reports/ に書き出す．端末への出力は最小にする
-set -uo pipefail
-f=$1; name=$(basename "$f" .py); log=$(mktemp)
-if ! uv run --quiet jupytext --sync --execute --quiet "$f" >"$log" 2>&1; then
-  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^Cell In|^-{2,}> |^[A-Za-z.]+(Error|Exception):' | tail -6
-  echo "全文: $log"; exit 1
-fi
-uv run --quiet jupyter nbconvert --log-level ERROR --to markdown \
-  --output-dir "reports/$name" "notebooks/$name.ipynb" >"$log" 2>&1 || { tail -5 "$log"; exit 1; }
-wc -c "reports/$name/$name.md"
-ls "reports/$name/${name}_files" 2>/dev/null || true
-```
-
-
 ## 📘 用語集
 
 :::{.glossary-container}

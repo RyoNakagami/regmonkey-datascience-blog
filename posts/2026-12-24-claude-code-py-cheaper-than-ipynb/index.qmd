@@ -1,0 +1,627 @@
+---
+title: "Claude Code Cost: `.py` vs `.ipynb`"
+author: "Ryo Nakagami"
+date: "2026-12-24"
+date-modified: "2026-12-25"
+categories: [claude code, agent, python]
+lightbox: true
+comments:
+  utterances:
+       repo: RyoNakagami/regmonkey-datascience-blog
+       label: discussion
+       issue-term: title
+---
+
+
+::: {.callout-note}
+## TL;DRs
+
+- Claude Code の費用は「API 呼び出しごとに，送った文脈と生成した出力のトークン数 × 単価」の合計．1回の依頼の裏で，ツールを使うたびに API 呼び出しが1回増える
+- 文脈に入ったものは，入った回に**書き込み単価**（Opus 5.6 で \$8/MTok，1時間キャッシュ）で1回払い，その後は呼び出しのたびに**読み取り単価**（\$0.20/MTok）で払い続ける．出力は \$20/MTok で最も高い
+- 普段の使い方に近い長い会話（12個の依頼，進め方は Claude に任せる）を各条件20セッション測ると，1セッションの総額は `.py` \$0.478，出力なしの `.ipynb` \$0.476，出力ありの `.ipynb` \$0.535
+- 出力ありの `.ipynb` は `.py` より約12%高い（比 1.118，95%信頼区間 1.080〜1.159）．出力なしの `.ipynb` は `.py` と同等（比 0.995，90%信頼区間 0.982〜1.008）
+- 差の主因は形式ではなく，`.ipynb` に**保存された出力**．進め方を任せると Claude は sed や Python で変える部分だけを直し，NotebookEdit は60セッションで一度も使われなかった
+- 修正箇所とツールを指定して NotebookEdit で1か所ずつ直させると，差は2.1倍まで広がる（[予備実験](#pilot)）
+
+:::
+
+## Coding時のAgent Cost
+
+
+::: {.callout-note}
+### RULE: 課金の単位は API 呼び出し
+
+- [公式ドキュメント](https://code.claude.com/docs/en/costs)のとおり，Claude Code は API のトークン消費量で課金される
+- **ユーザーの1回の指示と API 呼び出しの1回は一致しない**
+- Claude がツールを1回使うと，その結果を載せた呼び出しがもう1回発生する
+- 入力の合計は `cache_read_input_tokens + cache_creation_input_tokens + input_tokens` 
+
+:::
+
+モデルは呼び出しの間で何も覚えていないため，Claude Code は毎回，system prompt・プロジェクトの文脈・それまでの全メッセージとツール結果・新しいメッセージをまとめて送り直します．
+さらに，Claude がツールを1回使うと，その結果を載せた呼び出しがもう1回発生します．
+後半の実験でも，12個の依頼を送った1セッションは，1依頼につき1〜4回，合計で **平均約25回（23〜26回）の API 呼び出し**になりました．
+
+![API 呼び出しのたびに先頭から全部を送り直し，入力は通常の入力・書き込み・読み取りの単価で課金される](figures/request-resend.svg){width="100%" fig-align="center"}
+
+[各呼び出しのトークンの種類]{.mini-section}
+
+| フィールド | 中身 | 単価（Claude Opus 5.6，100万トークンあたり） |
+|---|---|---|
+| `input_tokens` | キャッシュの対象外になった入力（最後のキャッシュ区切りより後ろ） | \$4（基準） |
+| `cache_creation_input_tokens` | キャッシュへの書き込み | 5分キャッシュ \$5（1.25倍），1時間キャッシュ \$8（2倍） |
+| `cache_read_input_tokens` | キャッシュからの読み取り | \$0.20（0.05倍） |
+| `output_tokens` | 出力．思考（thinking）を含む | \$20 |
+
+
+### 費用はいつ発生するか
+
+以上を，「notebook を Read して，1か所ずつ直す」作業の時間の流れに沿って並べたのが次の図です．
+
+![API 呼び出しごとに，どの部分が書き込み・読み取り・出力として課金されるか](figures/cache-timing.svg){width="100%" fig-align="center"}
+
+図から読み取れる課金のタイミングは次の4点です．
+
+1. **Read の結果は，次の呼び出しで書き込まれる．** 呼び出し1の出力は「Read を実行せよ」というツール呼び出しだけで，notebook の中身はまだ文脈にありません．中身は呼び出し2の入力に載り，そこで**書き込み単価**で払います
+2. **出力は2回払う．** 呼び出し k の出力（Edit の差分など）は，その場で出力単価 \$20 で払い，次の呼び出しで文脈の一部として書き込み単価で払います
+3. **一度入った文脈は，毎回読み直される．** 呼び出し3以降は，それまでの全部を**読み取り単価**で毎回読み直します．単価は書き込みの40分の1ですが，呼び出しの回数だけ積み上がります
+4. **TTL が切れると，全部が書き込み単価に戻る．** 休憩を挟んで TTL を過ぎると，最初の呼び出しで文脈全体を書き込み直します
+
+これを式にすると，呼び出し $k$ の費用 $c_k$ は次のとおりです．
+
+$$
+c_k = p_{\mathrm{in}} U_k + p_{\mathrm{w}} W_k + p_{\mathrm{r}} R_k + p_{\mathrm{out}} O_k
+$$
+
+:::: {.no-border-top-table}
+
+| トークン数 | 中身 | 対応する `usage` のフィールド | 単価 |
+|---|---|---|---|
+| $U_k$ | キャッシュ対象外の入力 | `input_tokens` | $p_{\mathrm{in}}$ |
+| $W_k$ | キャッシュ書き込み | `cache_creation_input_tokens` | $p_{\mathrm{w}}$ |
+| $R_k$ | キャッシュ読み取り | `cache_read_input_tokens` | $p_{\mathrm{r}}$ |
+| $O_k$ | 出力 | `output_tokens` | $p_{\mathrm{out}}$ |
+: {tbl-colwidths="[15,30,40,10]"}
+
+::::
+
+キャッシュが保たれている間は，$R_k$ がほぼ「それまでに書き込んだ量の合計」になります．
+したがって，大きさ $s$ トークンのもの（たとえば読んだ notebook）を呼び出し $j$ で文脈に入れ，全部で $N$ 回呼び出すと，それだけで
+
+$$
+s \, p_{\mathrm{w}} + s \, p_{\mathrm{r}} (N - j)
+$$
+
+の費用がかかります．
+
+[コーディングで効く3つの原則]{.mini-section}
+
+- **文脈に入れる量を減らす．** 入れたものは `/clear` か compaction まで，呼び出しのたびに課金される
+- **出力を減らす．** 出力は入力の5倍，読み取りの100倍の単価で，しかも次の呼び出しで書き込まれる
+- **キャッシュを壊さない．** モデル・effort・MCP の構成は作業の頭で決め，途中で変えない．長い休憩の前は `/compact` か `/clear` で区切る
+
+`.py` と `.ipynb` の比較は，この1つ目と2つ目の原則が形式によってどれだけ変わるか，という問題に言い換えられます．
+
+## `.py` vs `.ipynb`
+
+### 研究課題と仮説
+
+::: {.blog-custom-border}
+[Research Question]{.mini-section}
+
+- 普段の使い方に近い長い会話で進め方を Claude に任せたとき，notebook の形式（`.py` percent 形式 / `.ipynb` 出力あり / `.ipynb` 出力なし）によって1セッションの費用は変わるか
+- 変わるなら，その差はどの作業で生じるか
+
+:::
+
+条件を絞った[予備実験](#pilot)では，`.ipynb` が高くなる原因は「保存された出力（表・図）を読むこと」と「NotebookEdit がセル全体を書き直すこと」の2つでした．
+進め方を任せると，
+
+- 後者が起きるかは Claude の選ぶ手順次第
+- 前者が主な原因なら，次の2つの検証仮説が成り立つはず
+
+という整理を事前に行いました
+
+[検証仮説]{.mini-section}
+
+:::: {.no-border-top-table}
+
+| # | 仮説 | 根拠 | 判定条件 |
+|---|---|---|---|
+| H1 | 出力ありの `.ipynb` は `.py` より高い | 保存された出力を読む費用が加わる | 比の95%信頼区間の下限が1を超える |
+| H2 | 出力なしの `.ipynb` は `.py` と同等 | 出力がなければ，読む内容は `.py` とほぼ同じになる | 比の90%信頼区間が 0.8〜1.25 に収まる |
+: {tbl-colwidths="[8,32,30,30]"}
+
+::::
+
+比はいずれも，`.py` に対するセッション総額の平均の比です．
+
+
+### 実験計画
+
+普段の使い方に近い1つの作業を決め，それを条件ごとに20回繰り返します．
+
+| 項目 | 内容 |
+|---|---|
+| 比べる条件 | `.py`（jupytext percent 形式） /  `.ipynb`（出力あり） /  `.ipynb`（出力なし）の3条件 |
+| 作業 | 1つの notebook について，12個の依頼を1つのセッションで順に送る |
+| 進め方 | 修正箇所の探し方・直し方・結果の確認方法は Claude に任せる |
+| 反復 | 各条件20セッション．合計 3 × 20 = **60セッション** |
+| 主要評価指標 | セッション総額（[測定ルール](#measure)で定義） |
+: {tbl-colwidths="[25,75]"}
+
+
+今回の実験は普段の使い方に近づけることを優先し，そのぶん大きくなる進め方のばらつきを，反復を20回に増やすことで抑えます．
+
+[セッションと実験単位・観測単位]{.mini-section}
+
+| 階層 | 本実験での中身 | 回数 |
+|---|---|---|
+| セッション | `claude -p` の1回の実行．1つのプロセスに，返答が終わるたびに次の依頼を送る（`--input-format stream-json`） | 1条件につき20．3条件で計60 |
+| 依頼 | 下の12個の依頼．1つ前の返答が終わってから送る | 1セッションにつき12 |
+| API 呼び出し | 依頼を受けて Claude がツールを使うたびに増える．前の呼び出しの文脈をすべて引き継ぐ | 1依頼につき1〜4回程度 |
+: {tbl-colwidths="[25,40,35]"}
+
+
+- **実験単位**: 1セッション．12個の依頼を通して会話とキャッシュを最後まで引き継ぎ，途中で途切れない
+- **セッションの独立性**: セッションごとに，fixture を新しい一時ディレクトリにコピーする．終わったセッションはディスクに保存せず（`--no-session-persistence`），`--resume` や `--continue` で別のセッションの会話を引き継ぐことはない．したがって各セッションは互いに独立になる
+- **セッションとキャッシュの区別**: プロンプトキャッシュはセッションではなくサーバー側に置かれる．system prompt やツール定義のような先頭部分は，別のセッションのキャッシュに当たることがある．この揺れは主要評価指標に含まれたまま残るので，反復で平均する
+- **観測単位**: 依頼（1回の返答が終わるまで）．依頼ごとの API 呼び出しを集計し，stream-json の同じ `message.id` は複数行に出るため1回として数える．セッションの指標は，12個の依頼の値を合計したものとする
+- **反復と投入順**: 3条件を交互に並べて投入し，最大12セッションを同時に実行する．同じ時間帯に3条件が走るため，時間による変化（API の混雑など）が特定の条件に偏りにくい．まず各条件3回を測り，続けて17回ずつを追加した．投入順の無作為化はしない
+
+[条件ごとに最初に伝える決まり]{.mini-section}
+
+セッションの最初に，条件ごとの決まりを system prompt に追記します（`--append-system-prompt`）．編集の方法と確認の方法は指定しません．
+
+| 条件 | 作業ディレクトリに置くファイル | 最初に伝える決まり |
+|---|---|---|
+| `.py` | `nb01.py` と `nb01.ipynb`（ペア） | `nb01.py` を編集し，`nb01.ipynb` は直接編集しない．実行は `jupytext --sync` → `nbconvert --execute --inplace` → Markdown に書き出し |
+| `.ipynb`（出力あり） | `nb01.ipynb` | `nb01.ipynb` を編集する．実行は `nbconvert --execute --inplace` → Markdown に書き出し |
+| `.ipynb`（出力なし） | 出力を消した `nb01.ipynb` | `nb01.ipynb` を編集し，実行結果は保存しない．実行は `nbconvert --to markdown --execute` |
+: {tbl-colwidths="[18,24,58]"}
+
+3条件とも，実行結果は `nb01.md` と `nb01_files/*.png` に書き出されるので，必要な部分だけ読むよう伝えます．
+
+[依頼]{.mini-section}
+
+12個の依頼を，次の順に送ります．文面は3条件で同じで，1番目のファイル名だけが条件に合わせて変わります．
+
+| # | 種類 | 依頼 |
+|---|---|---|
+| 1 | 読む | notebook を読んで，何を分析しているか3行で教えて |
+| 2 | 質問 | 「週末は平日より売上が高い」という仮説は，どのセルで確かめている？ |
+| 3 | 修正 | データ件数を 6000 に増やして．まだ実行しなくていい |
+| 4 | 修正 | 6枚の図のタイトルの先頭に「Daily 」を付けて．まだ実行しなくていい |
+| 5 | 修正 | 集計表の `median_amount` をすべての表から消して．まだ実行しなくていい |
+| 6 | 実行 | 実行して，売上が一番大きい店舗とカテゴリを教えて |
+| 7 | 追加 | `summary_7` の直後に，週末の平均が平日より何％高いかを `lift_pct` に入れて表示するセルを追加し，実行して値を教えて |
+| 8 | 追加 | `summary_3` の直後に，店舗別の月次売上の折れ線グラフのセルを追加し，実行して図から気づいたことを1行で教えて |
+| 9 | 追記 | 最後の「まとめ」のセルに，分かったことを2行で書き足して．実行はしなくていい |
+| 10 | 別作業 | `utils.py` に移動平均の関数 `rolling_mean` を標準ライブラリだけで作り，`test_utils.py` にテストを書いて実行して |
+| 11 | 別作業 | `rolling_mean` で窓幅が0以下なら `ValueError` を出すようにし，テストも足して実行して |
+| 12 | 別作業 | `utils.py` に `rolling_median` も追加し，テストも足して実行して |
+: {tbl-colwidths="[5,10,85]"}
+
+依頼10〜12は notebook と無関係な作業です．notebook の作業で増えた文脈が，その後の作業の費用にどう響くかを見るために入れています．
+
+[fixture]{.mini-section}
+
+polars と matplotlib で作った，20セル・図6枚・表7つの実行済み notebook を1つ使います．
+
+- `.py` は jupytext の percent 形式で，`.ipynb` とペアにする
+- 出力なしの `.ipynb` は，出力ありの `.ipynb` から全コードセルの出力と実行番号を消して作る
+- 生成スクリプトはセル数・図の数・表の数を assert で確かめ，条件が違えば止まる
+
+[固定した条件]{.mini-section}
+
+| 項目 | 固定した値 |
+|---|---|
+| 版 | Claude Code 2.1.358，jupytext 1.19.8 |
+| モデル・effort | `claude-opus-5-6`，`--effort medium` |
+| system prompt・ツール | Claude Code の標準．条件ごとの決まりだけを追記する．サブエージェント（Agent）と Workflow は拒否する |
+| 許可 | `auto` モード．`sudo`・`git push`・`git reset --hard`・秘密情報の Read は拒否する |
+| 読み込む設定 | ユーザー設定・CLAUDE.md・MCP・スキル・スラッシュコマンドなし（`--setting-sources ""`，`--strict-mcp-config`，`--disable-slash-commands`） |
+| 上限 | 1セッション \$4（`--max-budget-usd`） |
+: {tbl-colwidths="[30,70]"}
+
+### 測定ルール {#measure}
+
+主要評価指標は**セッション総額**，副次評価指標は次のとおりです．
+
+- 依頼ごとの費用
+- 12個目の依頼を終えた時点の文脈の大きさ
+- 費用の内訳（キャッシュ書き込み・キャッシュ読み取り・出力）
+- API 呼び出しの回数と，使われたツール（NotebookEdit が使われたかなど）
+
+::: {#def- .custom_problem .blog-custom-border}
+### セッション総額
+
+- セッション内のすべての API 呼び出しについて，$p_{\mathrm{in}} U + p_{\mathrm{w}} W + p_{\mathrm{r}} R + p_{\mathrm{out}} O$ を合計した値を**セッション総額**とする．system prompt やツール定義など，毎回の呼び出しで送られるfixed costも含む
+- キャッシュ書き込み $W$ は，`usage.cache_creation` の5分（`ephemeral_5m_input_tokens`）と1時間（`ephemeral_1h_input_tokens`）に分け，それぞれの単価を掛ける．単価は Opus 5.6 の公表値を使う
+- **依頼ごとの費用**を，その依頼の返答が終わった時点のセッション総額から，1つ前の依頼の時点の値を引いたものとする
+- **文脈の大きさ**を，12個目の依頼の最後の API 呼び出しの入力合計（`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`）とする
+
+:::
+
+[fixed costのキャッシュの補正]{.mini-section}
+
+同じ時間帯に続けて計測すると，後から始めたセッションの最初の API 呼び出しが，先のセッションの書き込んだfixed costのキャッシュ（7,332トークン）を読み取ることがあります．
+本計測では，追加した17回ずつのセッションで3条件とも同じようにこれが起き，1セッションあたり約 \$0.057 安くなっていました．
+そこで「新しく始めた場合」の費用にそろえるため，最初の呼び出しで読み取ったトークンを書き込みとして数え直します．
+計画になかった補正ですが，3条件に同じように効くため，差の金額は変わらず，比だけがわずかに変わります．
+
+計測の妥当性は，次の3つで確かめます．1つでも満たさないセッションは集計から除き，除いた数を結果に記します．
+
+- **金額の検算**: 記録したトークンに単価を掛けた値が，Claude Code の報告する `total_cost_usd` と一致する
+- **作業の成否**: 終了後に次の8項目をスクリプトで照合する
+  - データ件数が6000になっている
+  - 6枚の図のタイトルに「Daily 」が付いている
+  - `median_amount` が残っていない
+  - `summary_7` の直後に `lift_pct` のセルがある
+  - `summary_3` の直後に店舗別の折れ線グラフのセルがある
+  - 「まとめ」のセルが書き足されている
+  - 出力ありの条件では notebook に出力があり，出力なしの条件では出力がない
+  - `test_utils.py` が通り，`utils.py` に `rolling_median` がある
+- **実行の異常**: 途中でエラー（利用制限など）になったセッションは，途中までの値を使わない．許可の拒否とツールのエラーの件数も記録する
+
+### 結果の判定方法 {#judge}
+
+[推定量]{.mini-section}
+
+`.ipynb` の2条件それぞれについて，`.py` に対するセッション総額の平均の比を求めます．
+
+$$
+\hat{\theta}_{\text{出力あり}} = \frac{\bar{y}_{\text{出力あり}}}{\bar{y}_{\texttt{.py}}},
+\qquad
+\hat{\theta}_{\text{出力なし}} = \frac{\bar{y}_{\text{出力なし}}}{\bar{y}_{\texttt{.py}}}
+$$
+
+$\bar{y}$ は各条件20セッションのセッション総額の平均です．
+セッションどうしは独立で，同じ回数目のセッションに対応関係はないため，対応のない群として扱います．
+
+[不確かさの評価]{.mini-section}
+
+比の信頼区間は，パーセンタイル・ブートストラップで求めます．
+
+- 条件ごとに20セッションを復元抽出し，比を計算し直す．これを10,000回繰り返す
+- 「`.py` より高い」の判定には95%信頼区間を，「`.py` と同等」の判定には90%信頼区間を使う．
+- 各条件の平均・標準偏差・最小〜最大を併記する
+
+[判定基準]{.mini-section}
+
+| 判定 | 条件 |
+|---|---|
+| `.py` より高い | 比の95%信頼区間の下限が1を超える |
+| `.py` と同等 | 比の90%信頼区間が 0.8〜1.25 に収まる |
+| 判定できない | どちらも満たさない |
+
+### 結果: 仮説の判定
+
+60セッションすべてが作業の照合に合格し，許可の拒否・ツールのエラー・途中のエラーは0件でした．集計から除いたセッションはありません．
+記録したトークンに単価を掛けた値は `total_cost_usd` と一致し，キャッシュの書き込みはすべて1時間のものでした．
+
+| 条件 | n | 平均 | 標準偏差 | 最小〜最大 | `.py` との比 | 95%信頼区間 | 90%信頼区間 |
+|---|---|---|---|---|---|---|---|
+| `.py` | 20 | \$0.478 | \$0.012 | \$0.458〜0.507 | － | － | － |
+| `.ipynb` 出力なし | 20 | \$0.476 | \$0.013 | \$0.456〜0.505 | 0.995 | 0.980〜1.011 | 0.982〜1.008 |
+| `.ipynb` 出力あり | 20 | \$0.535 | \$0.042 | \$0.475〜0.634 | 1.118 | 1.080〜1.159 | 1.086〜1.152 |
+
+60セッションの総額を1点ずつ並べると，`.py` と出力なしはほぼ同じ範囲に集まり，出力ありだけが右に広がります．
+点にカーソルを合わせると，そのセッションの総額と内訳が表示されます．
+
+```{python}
+#| code-fold: true
+#| label: fig-session-total
+#| fig-cap: "60セッションの総額．点が1セッション，縦線が条件ごとの平均"
+
+import json
+import random
+from pathlib import Path
+from statistics import mean
+
+import plotly.graph_objects as go
+
+# 単価（USD / MTok，Opus 5.6）
+PRICE = {"input": 4.0, "write_5m": 5.0, "write_1h": 8.0, "read": 0.20, "output": 20.0}
+ARMS = {"py": ".py", "noout": ".ipynb 出力なし", "ipynb": ".ipynb 出力あり"}
+STYLE = {  # 色は累計の図と同じ．条件は行で分かれるので，点の形はすべて丸にする
+    "py": dict(color="#428CE6"),
+    "noout": dict(color="#0E3666"),
+    "ipynb": dict(color="#0E3666"),
+}
+
+rows = [json.loads(line) for line in Path("materials/sessions.jsonl").read_text().splitlines()]
+
+# セッションごとに内訳を集計する．最初の呼び出しで読んだ fixed cost のキャッシュは書き込みとして数え直す
+sessions: dict[tuple[str, int], dict[str, float]] = {}
+for r in rows:
+    shared = r["first_call_read"] if r["turn"] == 1 else 0
+    s = sessions.setdefault((r["arm"], r["trial"]), dict(write=0.0, output=0.0, read=0.0, uncached=0.0))
+    s["write"] += ((r["write_1h"] + shared) * PRICE["write_1h"] + r["write_5m"] * PRICE["write_5m"]) / 1e6
+    s["read"] += (r["read"] - shared) * PRICE["read"] / 1e6
+    s["output"] += r["output"] * PRICE["output"] / 1e6
+    s["uncached"] += r["uncached"] * PRICE["input"] / 1e6
+for s in sessions.values():
+    s["total"] = sum(s.values())
+
+rng = random.Random(0)
+fig = go.Figure()
+for i, (arm, name) in enumerate(reversed(ARMS.items())):
+    trials = sorted(t for a, t in sessions if a == arm)
+    v = [sessions[arm, t] for t in trials]
+    fig.add_trace(go.Scatter(
+        x=[s["total"] for s in v],
+        y=[i + rng.uniform(-0.18, 0.18) for _ in v],  # 縦方向のずれは点を見分けるためのもの
+        mode="markers",
+        name=name,
+        marker=dict(size=10, symbol="circle", color=STYLE[arm]["color"], line=dict(width=1, color="white")),
+        customdata=[[t, s["write"], s["output"], s["read"]] for t, s in zip(trials, v)],
+        hovertemplate=(
+            f"<b>{name}</b> 試行 %{{customdata[0]}}<br>"
+            "総額 $%{x:.3f}<br>"
+            "キャッシュ書き込み $%{customdata[1]:.3f}<br>"
+            "出力 $%{customdata[2]:.3f}<br>"
+            "キャッシュ読み取り $%{customdata[3]:.3f}<extra></extra>"
+        ),
+    ))
+    m = mean(s["total"] for s in v)
+    fig.add_shape(type="line", x0=m, x1=m, y0=i - 0.32, y1=i + 0.32, line=dict(color="#1A1A1A", width=2))
+    fig.add_annotation(x=0.655, y=i, text=f"<b>平均 ${m:.3f}</b>", showarrow=False, xanchor="left",
+                       font=dict(color=STYLE[arm]["color"]))
+
+fig.update_layout(
+    template="plotly_white",
+    height=300,
+    margin=dict(l=120, r=10, t=10, b=40),
+    showlegend=False,
+    xaxis=dict(title="1セッションの総額", tickprefix="$", tickformat=".2f", range=[0.44, 0.70]),
+    yaxis=dict(tickvals=[0, 1, 2], ticktext=list(reversed(ARMS.values())), showgrid=False, range=[-0.5, 2.5]),
+)
+fig.show()
+```
+
+内訳では，3つの費用がどれも出力ありで少しずつ大きくなっています．
+金額は fixed cost も含む実際の総額（定価換算）で，「出力」は Claude が書いたトークンです．キャッシュなしの入力（約 \$0.0002）は小さいので省いています．
+
+```{python}
+#| code-fold: true
+#| label: fig-session-breakdown
+#| fig-cap: "1セッションの総額と内訳（20セッションの平均）"
+
+PARTS = {"write": ("キャッシュ書き込み", "#0E3666"), "output": ("出力", "#428CE6"), "read": ("キャッシュ読み取り", "#B4D7FF")}
+names = list(reversed(ARMS.values()))
+avg = {
+    arm: {k: mean(s[k] for (a, _), s in sessions.items() if a == arm) for k in [*PARTS, "total"]}
+    for arm in ARMS
+}
+
+fig = go.Figure()
+for key, (label, color) in PARTS.items():
+    vals = [avg[arm][key] for arm in reversed(ARMS)]
+    shares = [avg[arm][key] / avg[arm]["total"] for arm in reversed(ARMS)]
+    fig.add_trace(go.Bar(
+        y=names, x=vals, name=label, orientation="h", marker_color=color,
+        customdata=shares,
+        hovertemplate=f"<b>%{{y}}</b><br>{label} $%{{x:.3f}}（%{{customdata:.0%}}）<extra></extra>",
+    ))
+for arm, name in ARMS.items():
+    fig.add_annotation(x=avg[arm]["total"], y=name, text=f"<b>${avg[arm]['total']:.3f}</b>",
+                       showarrow=False, xanchor="left", xshift=6)
+
+fig.update_layout(
+    template="plotly_white",
+    barmode="stack",
+    height=260,
+    margin=dict(l=120, r=10, t=10, b=40),
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, traceorder="normal"),
+    xaxis=dict(title="1セッションの総額（平均）", tickprefix="$", tickformat=".2f", range=[0, 0.62]),
+    yaxis=dict(showgrid=False),
+)
+fig.show()
+```
+
+[仮説の判定]{.mini-section}
+
+| # | 仮説 | 判定 | 根拠 |
+|---|---|---|---|
+| H1 | 出力ありの `.ipynb` は `.py` より高い | ✓ 支持 | 比の95%信頼区間の下限 1.080 が1を超える．差は＋11.8%（＋8.0%〜＋15.9%） |
+| H2 | 出力なしの `.ipynb` は `.py` と同等 | ✓ 支持 | 比の90%信頼区間 0.982〜1.008 が 0.8〜1.25 に収まる．差はあったとしても2%程度まで |
+
+![12個の依頼を通した累計のセッション総額は，出力なしと .py がほぼ重なり，出力ありだけが少しずつ高くなる](figures/session-cumulative.svg){width="90%" fig-align="center"}
+
+- ただし，出力ありの90%信頼区間（1.086〜1.152）も 0.8〜1.25 に収まる
+- 出力ありの差は，統計的には確かにあるものの，同等性マージンの内側に入る程度の大きさ(思ったよりも差があるわけではない)
+
+
+### 結果: 差はどこで生じるか（探索的分析）
+
+依頼を作業ごとにまとめ，出力ありの `.ipynb` と `.py` の平均の差を，`.py` に対する割合で比べました．
+割合は表の金額の差を `.py` の平均で割った概算です．金額を \$0.001 単位で丸めているため，金額の小さい作業ほど数ポイントずれます．信頼区間は金額の差について求めたものです．
+
+| 作業 | `.py` | `.ipynb` 出力なし | `.ipynb` 出力あり | 出力ありと `.py` の差（割合） | 差（金額） | 差（金額）の95%信頼区間 |
+|---|---|---|---|---|---|---|
+| 最初に読む（依頼1） | \$0.133 | \$0.132 | \$0.145 | ＋9% | ＋\$0.012 | ＋\$0.005〜＋\$0.020 |
+| 質問に答える（2） | \$0.013 | \$0.012 | \$0.015 | ＋8% | ＋\$0.001 | −\$0.000〜＋\$0.003 |
+| 3種類の修正（3〜5） | \$0.054 | \$0.055 | \$0.067 | ＋24% | ＋\$0.013 | ＋\$0.010〜＋\$0.015 |
+| 実行して結果を答える（6） | \$0.052 | \$0.051 | \$0.057 | ＋10% | ＋\$0.005 | −\$0.003〜＋\$0.013 |
+| セルを追加して実行（7〜8） | \$0.090 | \$0.091 | \$0.104 | ＋16% | ＋\$0.014 | ＋\$0.009〜＋\$0.018 |
+| まとめを書き足す（9） | \$0.028 | \$0.030 | \$0.034 | ＋18% | ＋\$0.005 | ＋\$0.004〜＋\$0.007 |
+| 無関係な作業（10〜12） | \$0.108 | \$0.105 | \$0.114 | ＋6% | ＋\$0.006 | ＋\$0.002〜＋\$0.010 |
+| 合計 | \$0.478 | \$0.476 | \$0.535 | ＋11.8% | ＋\$0.057 | |
+
+- **最初に読む**: 出力ありの20回のうち13回は，Claude が jq などでコードだけを取り出して読み，この段階の費用は `.py` と同じ程度だった．残りの7回は保存された表なども読み，高くなった
+- **修正とセルの追加**: 出力がなければ差はない．出力があると，検索が保存された表にも一致し，Claude が書くコマンドや返答も長くなって高くなった
+- **実行して結果を答える**: 95%信頼区間が0をまたぐので，差があるとは言えない
+- **無関係な作業**: notebook の作業で増えた文脈を，呼び出しのたびに読み直す分が加わる
+
+[出力ありの費用は，最初の読み方で分かれる]{.mini-section}
+
+| 最初の読み方 | 回数 | 総額の平均 | `.py` との差 |
+|---|---|---|---|
+| コードだけを取り出した | 13回 | \$0.508 | ＋6.2% |
+| 保存された出力も読んだ | 7回 | \$0.584 | ＋22.2% |
+
+出力を保存したまま運用する場合も，「コードだけを読んで」と頼めば差を減らせる可能性があります．
+
+[NotebookEdit は一度も使われなかった]{.mini-section}
+
+60セッションで使われたツールは Bash と Read だけで，Edit と NotebookEdit は一度も使われませんでした．
+Claude は `.ipynb` でも sed や Python のスクリプトで変える部分だけを書き換えたため，セル全体の書き直しは起きていません．
+
+```bash
+# 実際に使われたコマンドの例．6枚の図のタイトルを一度に直す
+sed -i 's/ax\.set_title(\\"/&Daily /' nb01.ipynb
+```
+
+[会話をさらに続けた場合（試算）]{.mini-section}
+
+12個目の依頼を終えた時点の文脈は，`.py` が29,036，出力なしが28,822，出力ありが31,992トークンでした．
+出力ありは約2,956トークン多く，その分が呼び出しのたびに読み直されます．
+さらに100回呼び出すと差は約 \$0.06 増え，TTL が1回切れると書き込み直しで約 \$0.02 増えます．
+
+### 考察
+
+[予備実験より差が小さい理由]{.mini-section}
+
+条件を絞った予備実験では，「1つを読んで10回直す」で `.ipynb` は `.py` の2.1倍でした．本実験の1.12倍との違いは，主に次の2つで説明できます．
+
+- **NotebookEdit が使われなかった**: 予備実験では，差の約6割がセル全体の書き直しによるものだった．進め方を任せると Claude はスクリプトで部分的に直すので，この分がほぼなくなる
+- **形式によらない費用が総額に入る**: fixed costの読み込み，返答の文章，無関係な作業など，どの形式でも同じようにかかる費用が分母に加わるので，比は1に近づく．CLAUDE.md や MCP でfixed costがさらに大きければ，比はもっと1に近づく
+
+
+[これまでの結論の読み替え]{.mini-section}
+
+| 予備実験の結論 | 長い会話で任せた場合 |
+|---|---|
+| `.ipynb` は `.py` の約2.1倍かかる | 出力ありでも約1.1倍にとどまる |
+| 出力を保存しなくても，直す費用の差は6割残る | NotebookEdit が使われなければ残らない |
+| 保存された出力を読む費用は高い | 変わらない．ただし Claude がコードだけを取り出して読めば避けられる |
+| 直すことが多いなら `.py` | 費用だけなら，出力なしの `.ipynb` でもよい |
+
+### Limitations
+
+[内的妥当性]{.mini-section}
+
+- 進め方を任せたため，条件の差には Claude が選んだ手順の差（最初の読み方など）も含まれる．これは「任せたときの費用」の一部だが，形式そのものの効果とは切り分けられない
+- 投入順は無作為化していない．最初の3回ずつと，追加の17回ずつは別の時間帯に測った
+
+[外的妥当性]{.mini-section}
+
+- 依頼の並びは1種類だけ．図や表がもっと多い notebook や，複数の notebook を扱う会話では差が広がる可能性がある
+- API 呼び出しが25回前後より長い会話は測っていない．続けた場合の値は試算である
+- auto モード以外では，Claude が使うツールが変わり，結果も変わりうる（許可リスト方式の予備試行を参照）
+- CLAUDE.md・MCP・スキルは読み込んでいない．fixed costが大きい普段の環境では，比はさらに1に近づく
+
+## Appendix: 条件を絞った短いセッション予備実験 {#pilot}
+
+本実験の前に，形式の差を操作ごとに切り分けるための予備実験を行いました．
+
+- 1セッション = 1回の依頼とし，修正箇所と使うツール（Edit / NotebookEdit）を指示文で指定した
+- effort は low，system prompt は短い独自の文，ツールは Read / Edit / NotebookEdit / Bash の4つに限定した
+- read・edit・grep などの6操作を，`.py` と `.ipynb`（出力あり）で各3回，続けて `.ipynb`（出力なし）で各3回測った
+- 指標は，fixed cost（1回目の API 呼び出しの入力）を除いた増分コストとした
+
+予備実験で分かったことのうち，本実験の解釈に関わるものは次のとおりです．
+
+| 分かったこと | 内容 |
+|---|---|
+| 1つを読んで10回直すと2.1倍 | `.py` \$0.098，`.ipynb`（出力あり）\$0.209．出力なしでも \$0.166（1.7倍） |
+| 読む費用の差は保存された出力から | 出力を消した `.ipynb` の Read は `.py` とほぼ同じ（4,165 / 4,495トークン） |
+| 直す費用の差は NotebookEdit から | Edit は変える部分だけ，NotebookEdit はセル全体を出力する．10回の修正で出力は2.3倍 |
+| Read の範囲指定は効かない | `.ipynb` に `offset: 7, limit: 2` を指定しても20セルすべてが返った |
+| 大きい図は Claude に見えていない | base64 で約1万文字を超える図は省略され，`jq` で読むよう促すメッセージに置き換わった |
+| 短い語の grep は画像データにも一致する | `grep 'fig'` が図6枚すべての base64 の行に一致した |
+| 同期だけでは古い出力が残る | `.py` を直して `jupytext --sync` しただけでは，修正セルの古い出力が残った |
+: {tbl-colwidths="[30,70]"}
+
+## Appendix: 再現手順
+
+本実験（長い会話，各条件20セッション）を再現する手順です．
+必要なファイルは `materials/` にまとめてあります．
+
+- 20回ずつの計測には10分前後かかり，`total_cost_usd` 換算で約 \$25 分のトークンを使う．最後の引数を3にすれば約 \$4 分で済むが，1割の差は見分けにくくなる
+- Claude が一時フォルダの中で，自分で選んだコマンドを実行する．auto モードが使えるアカウントが必要
+- 進め方を Claude に任せているので，値は毎回変わる
+
+[1. 準備する]{.mini-section}
+
+`materials/` に移動し，生成物を入れる一時フォルダと Python の仮想環境を作ります．
+
+```{.bash filename="準備"}
+cd materials              # この記事の materials/ フォルダ
+claude --version          # 今回は 2.1.358
+uv --version
+jq --version
+W=$(mktemp -d)            # 生成物はすべてここに入る
+T=.
+uv venv --python 3.14 $W/venv
+source $W/venv/bin/activate
+uv pip install -r requirements.txt
+```
+
+[2. 計測する]{.mini-section}
+
+計測に使う notebook 一式（fixture）を作り，3条件を20セッションずつ計測します．
+
+```{.bash filename="計測"}
+export PYTHONDONTWRITEBYTECODE=1
+python $T/make_fixture.py $W/fixture 1
+python $T/measure_session.py $W/fixture $W/session 20
+```
+
+[3. 結果を見る]{.mini-section}
+
+1つ目のコマンドは，エラー・コマンドの拒否・変更内容の照合の不合格があった依頼を表示します．何も出なければ問題ありません．
+2つ目が集計と95%信頼区間，3つ目が条件ごとに使われたツールの回数です．
+
+```{.bash filename="結果の確認"}
+jq -c 'select(.error or .denied > 0 or (.checks | all | not)) | [.arm, .trial, .turn, .checks]' $W/session/sessions.jsonl
+python $T/summarize_session.py $W/session/sessions.jsonl
+jq -r '.arm as $a | .tools[] | [$a, .] | @tsv' $W/session/sessions.jsonl | sort | uniq -c
+```
+
+本記事の値は，同梱の `sessions.jsonl` に `summarize_session.py` を実行すると再計算できます．
+
+```{.bash filename="本記事の値の再計算"}
+python summarize_session.py sessions.jsonl
+```
+
+[ファイル]{.mini-section}
+
+| ファイル | 内容 |
+|---|---|
+| [`requirements.txt`](materials/requirements.txt) | 計測に使った Python パッケージと版 |
+| [`make_fixture.py`](materials/make_fixture.py) | 計測に使う notebook 一式（fixture）を作る |
+| [`measure.py`](materials/measure.py) | 予備実験の計測．本計測はモデル名・単価などの定数をここから読み込む |
+| [`measure_noout.py`](materials/measure_noout.py) | 出力を消した `.ipynb` を作る．本計測が読み込む |
+| [`measure_session.py`](materials/measure_session.py) | 本計測．12個の依頼を1つのセッションに順に送る |
+| [`summarize_session.py`](materials/summarize_session.py) | 集計と95%信頼区間の計算 |
+| [`sessions.jsonl`](materials/sessions.jsonl) | 本計測の結果（依頼ごとに720行） |
+| [`sessions_pilot.jsonl`](materials/sessions_pilot.jsonl) | 許可リスト方式の試行（36行） |
+: {tbl-colwidths="[30,70]"}
+
+
+## 📘 用語集
+
+:::{.glossary-container}
+
+```yaml
+glossary:
+  - def: fixture (フィクスチャ, test fixture)
+    description: |
+      テストや実験を毎回同じ状態から始めるために用意する，固定の入力データやファイル一式のこと．ソフトウェアテストの用語で，pytest の `@pytest.fixture` のように，テストの前に決まった前提を組み立てる仕組みを指すこともある．本記事では，計測に使う notebook 一式（`nb01.py` と `nb01.ipynb`）を指し，セッションごとに新しい一時ディレクトリへコピーして，どの試行も同じファイルから始める．前の試行の編集が次の試行に持ち越されないので，試行どうしが独立になる．
+```
+
+:::
+
+
+
+References
+----------
+
+- [Claude Code Docs > Manage costs effectively](https://code.claude.com/docs/en/costs)
+- [Claude Code Docs > How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching)
+- [Claude Code Docs > Tools reference](https://code.claude.com/docs/en/tools-reference)
+- [Claude API Docs > Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+- [Claude API Docs > Pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+- [Jupytext 入門: notebook の正本を .py にする](../2026-12-22-getting-started-with-jupytext/index.qmd)

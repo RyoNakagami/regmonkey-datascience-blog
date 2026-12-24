@@ -1,0 +1,87 @@
+#| mainfont: Noto Sans CJK JP
+\definecolor{navy}{HTML}{0E3666}
+\definecolor{aliceblue}{HTML}{E8F1FE}
+\definecolor{azureblue}{HTML}{428CE6}
+\definecolor{paleskyblue}{HTML}{B4D7FF}
+\definecolor{fontblack}{HTML}{1A1A1A}
+\definecolor{darkgray}{HTML}{575757}
+\definecolor{lightgray}{HTML}{DEDEDE}
+\definecolor{crimsonred}{HTML}{D31804}
+\definecolor{mistyrose}{HTML}{FBE7E6}
+\begin{tikzpicture}[
+    >={Latex[length=2.2mm]}, font=\small, line width=0.7pt,
+    every node/.style={text=fontblack},
+    rd/.style={draw=navy, fill=aliceblue, minimum height=0.62cm, inner sep=0pt, font=\footnotesize},
+    wr/.style={draw=navy, fill=paleskyblue, minimum height=0.62cm, inner sep=0pt, font=\footnotesize},
+    out/.style={draw=navy, fill=white, minimum height=0.62cm, inner sep=0pt, font=\footnotesize},
+    miss/.style={draw=crimsonred, fill=mistyrose, minimum height=0.62cm, inner sep=0pt, font=\footnotesize},
+    rowlabel/.style={anchor=east, align=right, font=\footnotesize},
+    step/.style={font=\footnotesize\bfseries, text=azureblue},
+    note/.style={anchor=west, font=\footnotesize, text=darkgray, align=left},
+    chip/.style={minimum width=0.55cm, minimum height=0.38cm, inner sep=0pt},
+    carry/.style={->, draw=azureblue, dashed},
+  ]
+  % 横軸: 1cm = 文脈の量（概念図．トークン数の比率は実測に合わせていない）
+  % 各行の y 座標
+  \def\ya{0}
+  \def\yb{-1.25}
+  \def\yc{-2.5}
+  \def\yd{-3.75}
+  \def\ye{-5.25}
+
+  % ---- 行ラベル
+  \node[rowlabel] at (-0.3,\ya) {\textbf{呼び出し 1}\\{\color{darkgray}Read を指示}};
+  \node[rowlabel] at (-0.3,\yb) {\textbf{呼び出し 2}\\{\color{darkgray}読んだ結果を受け取り，修正1}};
+  \node[rowlabel] at (-0.3,\yc) {\textbf{呼び出し 3}\\{\color{darkgray}修正2}};
+  \node[rowlabel] at (-0.3,\yd) {\textbf{呼び出し 4}\\{\color{darkgray}修正3}};
+  \node[rowlabel] at (-0.3,\ye) {\textbf{TTL 切れの後}\\{\color{darkgray}休憩明けの最初の呼び出し}};
+  \node[font=\footnotesize, text=darkgray] at (-1.9,{(\yd+\ye)/2+0.05}) {⋮};
+
+  % ---- 呼び出し 1
+  \node[wr, minimum width=2.4cm, anchor=west] (a1) at (0,\ya) {土台};
+  \node[out, minimum width=0.9cm, anchor=west] (ao) at (2.55,\ya) {出力};
+
+  % ---- 呼び出し 2
+  \node[rd, minimum width=2.4cm, anchor=west] (b1) at (0,\yb) {土台};
+  \node[wr, minimum width=3.6cm, anchor=west] (b2) at (2.4,\yb) {＋1（Read 結果）};
+  \node[out, minimum width=0.9cm, anchor=west] (bo) at (6.15,\yb) {出力};
+
+  % ---- 呼び出し 3
+  \node[rd, minimum width=6.0cm, anchor=west] (c1) at (0,\yc) {それまでの全部};
+  \node[wr, minimum width=1.0cm, anchor=west] (c2) at (6.0,\yc) {＋2};
+  \node[out, minimum width=0.9cm, anchor=west] (co) at (7.15,\yc) {出力};
+
+  % ---- 呼び出し 4
+  \node[rd, minimum width=7.0cm, anchor=west] (d1) at (0,\yd) {それまでの全部};
+  \node[wr, minimum width=1.0cm, anchor=west] (d2) at (7.0,\yd) {＋3};
+  \node[out, minimum width=0.9cm, anchor=west] (do) at (8.15,\yd) {出力};
+
+  % ---- TTL 切れ
+  \node[miss, minimum width=8.6cm, anchor=west] (e1) at (0,\ye) {{\color{crimsonred}キャッシュが消えたので，全部を書き込み直す}};
+
+  % ---- 出力が次の呼び出しで書き込まれる
+  \draw[carry] (ao.south) to[out=-90, in=90] ([xshift=-1.1cm]b2.north);
+  \draw[carry] (bo.south) to[out=-90, in=90] (c2.north);
+  \draw[carry] (co.south) to[out=-90, in=90] (d2.north);
+
+  % ---- 右側の注記
+  \node[note] at (9.4,\ya) {土台（system prompt・ツール定義・指示）を書き込む};
+  \node[note] at (9.4,\yb) {読んだ notebook は\\{\color{fontblack}この回に書き込み単価}で払う};
+  \node[note] at (9.4,\yc) {前回までは{\color{fontblack}読み取り単価}．\\新しく増えた分だけ書き込む};
+  \node[note] at (9.4,\yd) {同じ文脈を，呼び出しのたびに\\読み取り単価で読み直す};
+  \node[note] at (9.4,\ye) {{\color{crimsonred}TTL（5分 / 1時間）を過ぎると}\\{\color{crimsonred}文脈全体が書き込み単価に戻る}};
+
+  % ---- 凡例
+  \node[chip, draw=navy, fill=paleskyblue] at (0.3,1.05) {};
+  \node[anchor=west, font=\footnotesize] at (0.65,1.05) {キャッシュ書き込み};
+  \node[chip, draw=navy, fill=aliceblue] at (3.7,1.05) {};
+  \node[anchor=west, font=\footnotesize] at (4.05,1.05) {キャッシュ読み取り};
+  \node[chip, draw=navy, fill=white] at (7.1,1.05) {};
+  \node[anchor=west, font=\footnotesize] at (7.45,1.05) {出力};
+  \draw[carry] (8.6,1.05) -- (9.4,1.05);
+  \node[anchor=west, font=\footnotesize] at (9.45,1.05) {次の回で書き込まれる};
+
+  % ---- 横軸
+  \draw[->, draw=darkgray] (0,-6.05) -- (9.0,-6.05);
+  \node[anchor=north, font=\footnotesize, text=darkgray] at (4.5,-6.1) {API 呼び出し1回で送る文脈の量（左が先頭．先頭から一致した分だけキャッシュに当たる）};
+\end{tikzpicture}
